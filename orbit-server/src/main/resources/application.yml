@@ -1,0 +1,25 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: orbit-server
+  datasource:
+    url: ${ORBIT_DB_URL:jdbc:mysql://localhost:3306/orbit_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${ORBIT_DB_USERNAME:root}
+    password: ${ORBIT_DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: com.orbitcore.model.entity
+  configuration:
+    map-underscore-to-camel-case: true
+
+logging:
+  level:
+    com.orbitcore: INFO

@@ -1,0 +1,23 @@
+# Java / Maven
+target/
+*.jar
+*.war
+*.ear
+*.class
+.mvn/timing.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Env / Logs
+.env
+*.log

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.orbitcore.mapper.AgentTaskMapper">
+
+    <sql id="BaseColumns">
+        id, task_id, app_id, idempotency_key, request_hash, task_type,
+        input_payload, result_payload, status,
+        max_steps, max_tokens, used_steps, used_tokens,
+        timeout_seconds, task_deadline_at, total_latency_ms,
+        worker_id, attempt_no, lease_expire_at, retry_count, max_retries,
+        error_code, error_message, version,
+        started_at, finished_at, created_at, updated_at
+    </sql>
+
+    <insert id="insertTask" parameterType="com.orbitcore.model.entity.AgentTask" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO agent_task (
+            task_id, app_id, idempotency_key, request_hash, task_type,
+            input_payload, status, max_steps, max_tokens, timeout_seconds,
+            task_deadline_at, max_retries
+        ) VALUES (
+            #{taskId}, #{appId}, #{idempotencyKey}, #{requestHash}, #{taskType},
+            #{inputPayload}, 'PENDING', #{maxSteps}, #{maxTokens}, #{timeoutSeconds},
+            TIMESTAMPADD(SECOND, #{timeoutSeconds}, CURRENT_TIMESTAMP(3)), #{maxRetries}
+        )
+    </insert>
+
+    <select id="selectByTaskId" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        WHERE task_id = #{taskId}
+    </select>
+
+    <select id="selectByAppAndIdempotencyKey" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        WHERE app_id = #{appId}
+          AND idempotency_key = #{idempotencyKey}
+    </select>
+
+    <select id="listTasks" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        <where>
+            <if test="appId != null and appId != ''">
+                AND app_id = #{appId}
+            </if>
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+        </where>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectNextPendingForUpdate" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        WHERE status = 'PENDING'
+          AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+        <if test="taskTypes != null and taskTypes.size() > 0">
+          AND task_type IN
+          <foreach collection="taskTypes" item="t" open="(" separator="," close=")">
+              #{t}
+          </foreach>
+        </if>
+        ORDER BY id ASC
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="markClaimed">
+        UPDATE agent_task
+        SET status = 'RUNNING',
+            worker_id = #{workerId},
+            attempt_no = attempt_no + 1,
+            lease_expire_at = TIMESTAMPADD(SECOND, #{leaseSeconds}, CURRENT_TIMESTAMP(3)),
+            started_at = COALESCE(started_at, CURRENT_TIMESTAMP(3)),
+            version = version + 1
+        WHERE id = #{id}
+          AND status = 'PENDING'
+          AND version = #{expectedVersion}
+          AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+    </update>
+
+    <update id="finishTaskSucceeded">
+        UPDATE agent_task
+        SET status = 'SUCCEEDED',
+            result_payload = #{resultPayload},
+            error_code = NULL,
+            error_message = NULL,
+            finished_at = CURRENT_TIMESTAMP(3),
+            total_latency_ms = GREATEST(0, TIMESTAMPDIFF(MICROSECOND, COALESCE(started_at, created_at), CURRENT_TIMESTAMP(3)) DIV 1000),
+            version = version + 1
+        WHERE task_id = #{taskId}
+          AND status = 'RUNNING'
+          AND worker_id = #{workerId}
+          AND attempt_no = #{attemptNo}
+          AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
+    </update>
+
+    <update id="finishTaskFailed">
+        UPDATE agent_task
+        SET status = 'FAILED',
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            finished_at = CURRENT_TIMESTAMP(3),
+            total_latency_ms = GREATEST(0, TIMESTAMPDIFF(MICROSECOND, COALESCE(started_at, created_at), CURRENT_TIMESTAMP(3)) DIV 1000),
+            version = version + 1
+        WHERE task_id = #{taskId}
+          AND status = 'RUNNING'
+          AND worker_id = #{workerId}
+          AND attempt_no = #{attemptNo}
+          AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
+    </update>
+
+    <update id="requeueRetryableFailed">
+        UPDATE agent_task
+        SET status = 'PENDING',
+            retry_count = retry_count + 1,
+            worker_id = NULL,
+            lease_expire_at = NULL,
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            version = version + 1
+        WHERE task_id = #{taskId}
+          AND status = 'RUNNING'
+          AND worker_id = #{workerId}
+          AND attempt_no = #{attemptNo}
+          AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
+          AND retry_count &lt; max_retries
+    </update>
+
+</mapper>
