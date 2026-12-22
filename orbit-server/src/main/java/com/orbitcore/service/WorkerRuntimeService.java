@@ -28,6 +28,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Worker 运行时核心服务（后厨大脑）。
+ * 负责：并发领单、心跳续租、步骤去重记账与预算拦截、任务完结与回调幂等。
+ * 所有方法均遵循“短事务”原则，只包含数据库读写，绝不在事务内调用大模型或外部接口。
+ */
 @Service
 public class WorkerRuntimeService {
 
@@ -43,6 +48,12 @@ public class WorkerRuntimeService {
         this.stepMapper = stepMapper;
     }
 
+    /**
+     * 并发领单（短事务）。
+     * 1. 通过 SELECT ... FOR UPDATE SKIP LOCKED 跳过已被其他 Worker 锁住的行，避免排队堵车。
+     * 2. 把主表改为 RUNNING、attempt_no + 1、version + 1 并签发租约。
+     * 3. 在同一事务里插入一条 agent_task_attempt，保留本次派工审计记录。
+     */
     @Transactional
     public ClaimTaskResponse claimTask(ClaimTaskRequest request) {
         AgentTask candidate = taskMapper.selectNextPendingForUpdate(request.getSupportedTaskTypes());
@@ -73,6 +84,11 @@ public class WorkerRuntimeService {
         return ClaimTaskResponse.fromEntity(claimed);
     }
 
+    /**
+     * 心跳续租。
+     * 使用数据库当前时间同时校验租约和任务总超时；
+     * 续租成功返回 CONTINUE 并递增 version，失效（过期/被取消/被他人接管）则返回 ABORT。
+     */
     @Transactional
     public HeartbeatResponse heartbeat(String taskId, HeartbeatRequest request) {
         String workerId = request.getWorkerId().trim();
@@ -93,6 +109,7 @@ public class WorkerRuntimeService {
             );
         }
 
+        // 影响行数为 0：查出当前真实状态告诉 Worker 为什么要中止
         AgentTask current = taskMapper.selectByTaskId(taskId);
         if (current == null) {
             return new HeartbeatResponse(taskId, attemptNo, WorkerAction.ABORT.name(), null, null, null, "TASK_NOT_FOUND");
@@ -109,6 +126,10 @@ public class WorkerRuntimeService {
         );
     }
 
+    /**
+     * 单步上报与预算检查（同一短事务内“先查重/先插明细，再更新主表”）。
+     * 防止网络重传导致主表步数和 Token 重复记账，并拒绝同一 stepIndex 传不同内容的篡改。
+     */
     @Transactional
     public ReportStepResponse reportStep(String taskId, ReportStepRequest request) {
         String workerId = request.getWorkerId().trim();
@@ -116,21 +137,23 @@ public class WorkerRuntimeService {
         Integer stepIndex = request.getStepIndex();
         String stepPayloadHash = computeStepPayloadHash(request);
 
-        // Lock parent task row so duplicate step retries, cancel, and finish serialize cleanly per task
+        // 1. 锁住这张任务的主表行，让同一任务的步骤重传、取消和交菜串行执行
         AgentTask task = taskMapper.selectByTaskIdForUpdate(taskId);
         if (task == null) {
             return buildStepAbort(taskId, attemptNo, stepIndex, "TASK_NOT_FOUND");
         }
 
+        // 2. 用 MySQL 服务器时间校验严格租约与任务总超时
         int leaseValid = taskMapper.countActiveOwnedLease(taskId, workerId, attemptNo);
         if (leaseValid != 1) {
             return buildStepAbort(taskId, attemptNo, stepIndex, diagnoseAbortReason(task, workerId, attemptNo));
         }
 
-        // 1. Check duplicate step BEFORE incrementing any counter
+        // 3. 先查重：同一步骤重复上报时绝不重复累加步数和 Token
         AgentTaskStep existing = stepMapper.selectByTaskAttemptStep(taskId, attemptNo, stepIndex);
         if (existing != null) {
             if (!stepPayloadHash.equals(existing.getStepPayloadHash())) {
+                // 同一步骤编号但内容变了，直接报 409 拒绝覆盖历史轨迹
                 throw new BizException(HttpStatus.CONFLICT, "STEP_PAYLOAD_CONFLICT",
                         "Step already reported with different content for (taskId, attemptNo, stepIndex)");
             }
@@ -154,7 +177,7 @@ public class WorkerRuntimeService {
             return replay;
         }
 
-        // 2. Hard step limit guard before inserting a brand-new step
+        // 4. 写前硬卡步数上限：已经达到 maxSteps 时不再接受新步骤
         if (task.getUsedSteps() >= task.getMaxSteps()) {
             ReportStepResponse blocked = new ReportStepResponse();
             blocked.setTaskId(taskId);
@@ -172,7 +195,7 @@ public class WorkerRuntimeService {
             return blocked;
         }
 
-        // 3. Insert step FIRST, then accumulate task counters and renew lease in the same transaction
+        // 5. 先插入步骤明细表，再在同一事务里累加主表步数/Token 并顺手续租
         AgentTaskStep step = new AgentTaskStep();
         step.setStepId("stp_" + UUID.randomUUID().toString().replace("-", ""));
         step.setTaskId(taskId);
@@ -197,11 +220,13 @@ public class WorkerRuntimeService {
                 taskId, workerId, attemptNo, stepTokens, request.getLeaseSeconds()
         );
         if (updated != 1) {
+            // 主表更新失败则抛运行时异常，触发整个事务回滚（步骤明细一并撤销）
             throw new BizException(HttpStatus.CONFLICT, "STEP_ACCOUNTING_FAILED",
                     "Failed to update task counters within valid lease; transaction rolled back");
         }
         attemptMapper.renewAttemptLease(taskId, attemptNo, workerId, request.getLeaseSeconds());
 
+        // 6. 记账完成后检查预算：若触顶则返回 STOP_BUDGET_EXCEEDED 阻止 Worker 继续下一步
         AgentTask latest = taskMapper.selectByTaskId(taskId);
         boolean budgetReached = isBudgetReached(
                 latest.getUsedSteps(), latest.getMaxSteps(),
@@ -228,6 +253,12 @@ public class WorkerRuntimeService {
         return resp;
     }
 
+    /**
+     * 上报任务终态（交菜 / 报失败 / 报可重试失败）。
+     * - 正常路径：校验严格租约后更新主表、递增 version，并同步收口 agent_task_attempt。
+     * - 影响行数为 0 时：反查 attempt 的 finish_payload_hash，区分“网络丢包重发（幂等 200）”、
+     *   “同轮次篡改结果（409）”和“旧 Worker 脑裂/过期（409 拒绝）”。
+     */
     @Transactional
     public FinishTaskResponse finishTask(String taskId, FinishTaskRequest request) {
         String workerId = request.getWorkerId().trim();
@@ -258,6 +289,7 @@ public class WorkerRuntimeService {
             attemptStatus = AttemptStatus.FAILED.name();
             endReason = "WORKER_FAILED";
         } else {
+            // 可重试失败：若 retry_count < max_retries 则退回 PENDING，否则直接终态 FAILED
             updated = taskMapper.requeueRetryableFailed(
                     taskId,
                     workerId,
@@ -297,6 +329,7 @@ public class WorkerRuntimeService {
             return new FinishTaskResponse(taskId, attemptNo, latest.getStatus(), attemptStatus, false);
         }
 
+        // 主表条件更新未命中：反查本轮次 attempt 判断是否是自己刚交过、只是回包丢了
         AgentTaskAttempt existingAttempt = attemptMapper.selectByTaskIdAndAttemptNo(taskId, attemptNo);
         if (existingAttempt != null
                 && workerId.equals(existingAttempt.getWorkerId())
@@ -315,6 +348,7 @@ public class WorkerRuntimeService {
                     "Attempt already finished with different payload");
         }
 
+        // 其余情况（租约已过期、已被回收接管、或任务已取消）一律拒绝，防止旧 Worker 覆盖新结果
         throw new BizException(HttpStatus.CONFLICT, "LEASE_OR_STATE_INVALID",
                 "Task is not owned by this worker/attempt or lease has expired");
     }

@@ -10,8 +10,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Separate Spring Bean so every single-task recovery runs in its own independent @Transactional proxy,
- * avoiding self-invocation proxy bypass from LeaseSweeper.
+ * 单条任务故障回收服务（独立 Spring Bean）。
+ * 每一条过期任务的回收都在自己的独立 @Transactional 短事务里执行：
+ * 1. 更新主表时必须同时带 version 乐观锁和数据库时间二次校验，防止误杀刚续租或刚完成的任务。
+ * 2. 只有主表更新影响行数为 1 时，才同步把对应的 Attempt 记录收口。
  */
 @Service
 public class TaskRecoveryService {
@@ -26,6 +28,7 @@ public class TaskRecoveryService {
         this.attemptMapper = attemptMapper;
     }
 
+    /** 终结超过任务总截止时间的任务（不重试，直接标为 FAILED / TASK_TIMEOUT） */
     @Transactional
     public boolean recoverDeadlineExceeded(AgentTask candidate) {
         int updated = taskMapper.failDeadlineExceededBySweep(
@@ -33,6 +36,7 @@ public class TaskRecoveryService {
                 candidate.getStatus(),
                 candidate.getVersion()
         );
+        // 影响行数为 0 说明在扫描到更新之间，任务已被 Worker 完成、取消或修改过，直接放弃
         if (updated != 1) {
             return false;
         }
@@ -51,6 +55,7 @@ public class TaskRecoveryService {
         return true;
     }
 
+    /** 回收租约已过期的 RUNNING 任务：还有重试次数则退回 PENDING，耗尽则标为 FAILED */
     @Transactional
     public boolean recoverLeaseExpired(AgentTask candidate) {
         boolean canRetry = candidate.getRetryCount() < candidate.getMaxRetries();
@@ -71,6 +76,7 @@ public class TaskRecoveryService {
             errMsg = "Worker lease expired and max retries exhausted";
         }
 
+        // 若 Worker 在毫秒级窗口内刚刚续租成功（version 已递增），此处影响行数为 0，安全退出
         if (updated != 1) {
             return false;
         }

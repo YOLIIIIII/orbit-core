@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Stage 2 Mock Worker for OrbitCore with multi-step reporting, heartbeat thread, and ABORT/budget handling."""
+"""星枢 V0.1 模拟 Worker（Mock Worker）。
+用于模拟真实 Agent 执行节点的完整生命周期：
+轮询领单 -> 后台线程定时发心跳 -> 分步执行并上报步骤/Token -> 响应 ABORT 或超预算指令 -> 上报终态。
+"""
 
 import argparse
 import threading
@@ -8,6 +11,7 @@ import requests
 
 
 def claim_task(server_url: str, worker_id: str, task_types: list[str], lease_seconds: int):
+    """向服务端抢占一条待执行任务；若当前无任务则返回 None。"""
     payload = {"workerId": worker_id, "leaseSeconds": lease_seconds}
     if task_types:
         payload["supportedTaskTypes"] = task_types
@@ -17,6 +21,7 @@ def claim_task(server_url: str, worker_id: str, task_types: list[str], lease_sec
 
 
 def send_heartbeat(server_url: str, task_id: str, worker_id: str, attempt_no: int, lease_seconds: int):
+    """发送心跳延长租约；若服务端返回 ABORT 表示已失权或被取消。"""
     resp = requests.post(
         f"{server_url}/api/internal/tasks/{task_id}/heartbeat",
         json={"workerId": worker_id, "attemptNo": attempt_no, "leaseSeconds": lease_seconds},
@@ -27,6 +32,7 @@ def send_heartbeat(server_url: str, task_id: str, worker_id: str, attempt_no: in
 
 
 def report_step(server_url: str, task_id: str, body: dict):
+    """上报单步执行完成记录，获取服务端下一步指令（CONTINUE / STOP_BUDGET_EXCEEDED / ABORT）。"""
     resp = requests.post(f"{server_url}/api/internal/tasks/{task_id}/steps", json=body, timeout=10)
     resp.raise_for_status()
     return resp.json().get("data")
@@ -34,6 +40,7 @@ def report_step(server_url: str, task_id: str, body: dict):
 
 def finish_task(server_url: str, task_id: str, worker_id: str, attempt_no: int,
                 outcome: str, result_payload=None, error_code=None, error_message=None):
+    """上报任务最终结果（SUCCEEDED / FAILED / RETRYABLE_FAILED）。"""
     body = {
         "workerId": worker_id,
         "attemptNo": attempt_no,
@@ -52,10 +59,11 @@ def finish_task(server_url: str, task_id: str, worker_id: str, attempt_no: int,
 
 
 def execute_task(args, task: dict):
+    """执行单条任务：开启后台心跳线程，同时主线程按步模拟执行与上报。"""
     task_id = task["taskId"]
     attempt_no = task["attemptNo"]
-    stop_event = threading.Event()
-    abort_event = threading.Event()
+    stop_event = threading.Event()   # 任务结束时通知心跳线程退出
+    abort_event = threading.Event()  # 收到服务端 ABORT 时通知主线程协作停止
 
     def heartbeat_loop():
         while not stop_event.wait(args.heartbeat_interval_sec):
@@ -76,10 +84,12 @@ def execute_task(args, task: dict):
         budget_stopped = False
 
         for step_idx in range(1, args.steps + 1):
+            # 每步开始前检查是否已收到中止信号（协作式停止）
             if abort_event.is_set():
                 print(f"[{args.worker_id}] aborting task={task_id} before step {step_idx}")
                 return
 
+            # 模拟调用大模型或工具的耗时
             time.sleep(args.step_delay_ms / 1000.0)
 
             step_type = "MODEL_CALL" if step_idx % 2 == 1 else "TOOL_CALL"
@@ -112,6 +122,7 @@ def execute_task(args, task: dict):
                 return
             if step_res.get("accepted"):
                 completed_steps += 1
+            # 触达预算红线且还有后续步骤未跑时，主动停止并报超预算失败
             if action == "STOP_BUDGET_EXCEEDED" and step_idx < args.steps:
                 budget_stopped = True
                 break
@@ -157,12 +168,13 @@ def execute_task(args, task: dict):
             )
             print(f"[{args.worker_id}] finished task={task_id} -> {res}")
     finally:
+        # 无论正常结束还是异常中止，都必须关闭心跳线程
         stop_event.set()
         hb_thread.join(timeout=2)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="OrbitCore Stage 2 Mock Worker")
+    parser = argparse.ArgumentParser(description="OrbitCore V0.1 Mock Worker")
     parser.add_argument("--server-url", default="http://localhost:8080")
     parser.add_argument("--worker-id", default="mock-worker-1")
     parser.add_argument("--task-types", default="", help="Comma-separated task types, empty for all")

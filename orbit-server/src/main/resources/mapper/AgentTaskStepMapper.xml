@@ -2,6 +2,7 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 任务步骤明细表（agent_task_step）SQL 映射：记录每一步执行流水与去重指纹 -->
 <mapper namespace="com.orbitcore.mapper.AgentTaskStepMapper">
 
     <sql id="StepColumns">
@@ -11,6 +12,7 @@
         step_payload_hash, created_at, updated_at
     </sql>
 
+    <!-- 插入步骤明细（表上建有 uk_task_attempt_step 联合唯一索引防止重复写入） -->
     <insert id="insertStep" parameterType="com.orbitcore.model.entity.AgentTaskStep" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO agent_task_step (
             step_id, task_id, attempt_no, step_index, step_type, tool_name,
@@ -25,6 +27,7 @@
         )
     </insert>
 
+    <!-- 按 (task_id, attempt_no, step_index) 查重，用于幂等回放与内容冲突检测 -->
     <select id="selectByTaskAttemptStep" resultType="com.orbitcore.model.entity.AgentTaskStep">
         SELECT <include refid="StepColumns"/>
         FROM agent_task_step
@@ -33,6 +36,7 @@
           AND step_index = #{stepIndex}
     </select>
 
+    <!-- 按轮次和步骤序号升序返回完整执行轨迹 -->
     <select id="listSteps" resultType="com.orbitcore.model.entity.AgentTaskStep">
         SELECT <include refid="StepColumns"/>
         FROM agent_task_step

@@ -2,6 +2,7 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 任务执行轮次表（agent_task_attempt）SQL 映射：记录每次领单的派工与收口历史 -->
 <mapper namespace="com.orbitcore.mapper.AgentTaskAttemptMapper">
 
     <sql id="AttemptColumns">
@@ -10,6 +11,7 @@
         finish_payload_hash, error_code, error_message, created_at, updated_at
     </sql>
 
+    <!-- 每次 Worker 领单成功时插入一条 RUNNING 轮次记录 -->
     <insert id="insertAttempt">
         INSERT INTO agent_task_attempt (
             task_id, attempt_no, worker_id, status, lease_expire_at, started_at
@@ -34,6 +36,7 @@
         ORDER BY attempt_no ASC
     </select>
 
+    <!-- 心跳或步骤上报续租时，同步刷新该轮次的租约过期时间 -->
     <update id="renewAttemptLease">
         UPDATE agent_task_attempt
         SET lease_expire_at = TIMESTAMPADD(SECOND, #{leaseSeconds}, CURRENT_TIMESTAMP(3))
@@ -43,6 +46,7 @@
           AND status = 'RUNNING'
     </update>
 
+    <!-- 用户取消任务时，同步收口当前运行中的轮次 -->
     <update id="cancelRunningAttempt">
         UPDATE agent_task_attempt
         SET status = 'CANCELLED',
@@ -53,6 +57,7 @@
           AND status = 'RUNNING'
     </update>
 
+    <!-- Sweeper 回收租约过期或总超时任务时，标记该轮次的真实结束原因 -->
     <update id="closeRunningAttemptBySweep">
         UPDATE agent_task_attempt
         SET status = #{status},
@@ -65,6 +70,7 @@
           AND status = 'RUNNING'
     </update>
 
+    <!-- Worker 主动交菜/报失败时收口轮次，并存下 finish_payload_hash 用于后续回调幂等校验 -->
     <update id="finishAttempt">
         UPDATE agent_task_attempt
         SET status = #{status},

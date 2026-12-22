@@ -14,8 +14,14 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.TreeMap;
 
+/**
+ * 规范化 JSON 与 SHA-256 指纹工具类。
+ * 用于计算 request_hash、step_payload_hash、finish_payload_hash，
+ * 即使调用方传入的 JSON 字段顺序不同，排序后算出的摘要也完全一致。
+ */
 public final class HashUtils {
 
+    // 开启按 key 字母序排序，保证同样内容的 JSON 序列化结果唯一
     private static final ObjectMapper CANONICAL_MAPPER = JsonMapper.builder()
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
@@ -24,6 +30,9 @@ public final class HashUtils {
     private HashUtils() {
     }
 
+    /**
+     * 对一组业务字段按 key 排序并规范化序列化后，计算 64 位十六进制 SHA-256 摘要。
+     */
     public static String sha256Canonical(Map<String, Object> fields) {
         try {
             TreeMap<String, Object> sorted = new TreeMap<>();
@@ -39,6 +48,7 @@ public final class HashUtils {
         }
     }
 
+    // 把 JsonNode 转成标准 Java Map/List 结构，确保嵌套对象里的 key 也会被排序
     private static Object normalizeValue(Object value) throws JsonProcessingException {
         if (value instanceof JsonNode node) {
             return CANONICAL_MAPPER.treeToValue(node, Object.class);

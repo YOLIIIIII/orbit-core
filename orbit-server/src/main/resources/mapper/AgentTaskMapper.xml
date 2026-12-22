@@ -2,6 +2,7 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 任务主表（agent_task）SQL 映射：所有时间判断均以 MySQL CURRENT_TIMESTAMP(3) 为唯一基准 -->
 <mapper namespace="com.orbitcore.mapper.AgentTaskMapper">
 
     <sql id="BaseColumns">
@@ -14,6 +15,7 @@
         started_at, finished_at, created_at, updated_at
     </sql>
 
+    <!-- 提交任务：直接写入，依靠 uk_app_idem 唯一索引挡住并发重复提交；总超时从提交时刻起算 -->
     <insert id="insertTask" parameterType="com.orbitcore.model.entity.AgentTask" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO agent_task (
             task_id, app_id, idempotency_key, request_hash, task_type,
@@ -32,6 +34,7 @@
         WHERE task_id = #{taskId}
     </select>
 
+    <!-- 行级悲观锁：用于在步骤上报/取消时，把同一任务上的并发写操作排成单行道 -->
     <select id="selectByTaskIdForUpdate" resultType="com.orbitcore.model.entity.AgentTask">
         SELECT <include refid="BaseColumns"/>
         FROM agent_task
@@ -61,6 +64,7 @@
         LIMIT #{limit} OFFSET #{offset}
     </select>
 
+    <!-- 并发领单：FOR UPDATE SKIP LOCKED 跳过已被其他 Worker 锁住的行，不撞车也不堵车 -->
     <select id="selectNextPendingForUpdate" resultType="com.orbitcore.model.entity.AgentTask">
         SELECT <include refid="BaseColumns"/>
         FROM agent_task
@@ -77,6 +81,7 @@
         FOR UPDATE SKIP LOCKED
     </select>
 
+    <!-- 标记领单成功：签发租约、轮次 +1、乐观锁 version +1 -->
     <update id="markClaimed">
         UPDATE agent_task
         SET status = 'RUNNING',
@@ -91,6 +96,7 @@
           AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
     </update>
 
+    <!-- 心跳续租：严格校验状态、归属、租约未过期且未超任务总截止时间 -->
     <update id="renewLease">
         UPDATE agent_task
         SET lease_expire_at = TIMESTAMPADD(SECOND, #{leaseSeconds}, CURRENT_TIMESTAMP(3)),
@@ -103,6 +109,7 @@
           AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
     </update>
 
+    <!-- 步骤上报前的严格租约与总超时门禁检查 -->
     <select id="countActiveOwnedLease" resultType="int">
         SELECT COUNT(1)
         FROM agent_task
@@ -114,6 +121,7 @@
           AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
     </select>
 
+    <!-- 步骤首次入库后累加主表步数/Token、顺手续租并递增 version（同时硬卡 used_steps < max_steps） -->
     <update id="accumulateStepAndRenewLease">
         UPDATE agent_task
         SET used_steps = used_steps + 1,
@@ -129,6 +137,7 @@
           AND used_steps &lt; max_steps
     </update>
 
+    <!-- 协作式取消：仅允许 PENDING/RUNNING 转为 CANCELLED，守住终态不可逆 -->
     <update id="cancelTask">
         UPDATE agent_task
         SET status = 'CANCELLED',
@@ -138,6 +147,7 @@
           AND status IN ('PENDING', 'RUNNING')
     </update>
 
+    <!-- 交菜成功：严格校验 worker_id、attempt_no 与租约有效期，防旧 Worker 脑裂覆盖 -->
     <update id="finishTaskSucceeded">
         UPDATE agent_task
         SET status = 'SUCCEEDED',
@@ -154,6 +164,7 @@
           AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
     </update>
 
+    <!-- 不可重试失败：直接进入终态 FAILED -->
     <update id="finishTaskFailed">
         UPDATE agent_task
         SET status = 'FAILED',
@@ -169,6 +180,7 @@
           AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
     </update>
 
+    <!-- 可重试失败：未达 max_retries 时清空当前租约归属并退回 PENDING 排队 -->
     <update id="requeueRetryableFailed">
         UPDATE agent_task
         SET status = 'PENDING',
@@ -186,6 +198,7 @@
           AND retry_count &lt; max_retries
     </update>
 
+    <!-- Sweeper 扫描 1：超过任务总截止时间的待执行或执行中任务 -->
     <select id="selectDeadlineExceededCandidates" resultType="com.orbitcore.model.entity.AgentTask">
         SELECT <include refid="BaseColumns"/>
         FROM agent_task
@@ -195,6 +208,7 @@
         LIMIT #{limit}
     </select>
 
+    <!-- Sweeper 扫描 2：总超时未到、但 Worker 租约已过期的 RUNNING 任务 -->
     <select id="selectLeaseExpiredCandidates" resultType="com.orbitcore.model.entity.AgentTask">
         SELECT <include refid="BaseColumns"/>
         FROM agent_task
@@ -205,6 +219,7 @@
         LIMIT #{limit}
     </select>
 
+    <!-- Sweeper 终结总超时任务：带 version 乐观锁与数据库时间二次校验 -->
     <update id="failDeadlineExceededBySweep">
         UPDATE agent_task
         SET status = 'FAILED',
@@ -221,6 +236,7 @@
           AND task_deadline_at &lt;= CURRENT_TIMESTAMP(3)
     </update>
 
+    <!-- Sweeper 回收租约过期任务回队列：带 version 乐观锁防止误杀刚续租成功的任务 -->
     <update id="requeueLeaseExpiredBySweep">
         UPDATE agent_task
         SET status = 'PENDING',
@@ -237,6 +253,7 @@
           AND retry_count &lt; max_retries
     </update>
 
+    <!-- Sweeper 终结重试次数已耗尽的过期任务 -->
     <update id="failLeaseExpiredExhaustedBySweep">
         UPDATE agent_task
         SET status = 'FAILED',
