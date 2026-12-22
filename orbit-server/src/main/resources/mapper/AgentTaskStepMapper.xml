@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.orbitcore.mapper.AgentTaskStepMapper">
+
+    <sql id="StepColumns">
+        id, step_id, task_id, attempt_no, step_index, step_type, tool_name,
+        side_effect_type, input_summary, output_summary, status,
+        latency_ms, prompt_tokens, completion_tokens, error_code, error_message,
+        step_payload_hash, created_at, updated_at
+    </sql>
+
+    <insert id="insertStep" parameterType="com.orbitcore.model.entity.AgentTaskStep" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO agent_task_step (
+            step_id, task_id, attempt_no, step_index, step_type, tool_name,
+            side_effect_type, input_summary, output_summary, status,
+            latency_ms, prompt_tokens, completion_tokens, error_code, error_message,
+            step_payload_hash
+        ) VALUES (
+            #{stepId}, #{taskId}, #{attemptNo}, #{stepIndex}, #{stepType}, #{toolName},
+            #{sideEffectType}, #{inputSummary}, #{outputSummary}, #{status},
+            #{latencyMs}, #{promptTokens}, #{completionTokens}, #{errorCode}, #{errorMessage},
+            #{stepPayloadHash}
+        )
+    </insert>
+
+    <select id="selectByTaskAttemptStep" resultType="com.orbitcore.model.entity.AgentTaskStep">
+        SELECT <include refid="StepColumns"/>
+        FROM agent_task_step
+        WHERE task_id = #{taskId}
+          AND attempt_no = #{attemptNo}
+          AND step_index = #{stepIndex}
+    </select>
+
+    <select id="listSteps" resultType="com.orbitcore.model.entity.AgentTaskStep">
+        SELECT <include refid="StepColumns"/>
+        FROM agent_task_step
+        WHERE task_id = #{taskId}
+        <if test="attemptNo != null">
+          AND attempt_no = #{attemptNo}
+        </if>
+        ORDER BY attempt_no ASC, step_index ASC
+    </select>
+
+</mapper>

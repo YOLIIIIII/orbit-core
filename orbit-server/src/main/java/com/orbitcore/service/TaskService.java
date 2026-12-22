@@ -2,13 +2,18 @@ package com.orbitcore.service;
 
 import com.orbitcore.common.BizException;
 import com.orbitcore.common.HashUtils;
+import com.orbitcore.mapper.AgentTaskAttemptMapper;
 import com.orbitcore.mapper.AgentTaskMapper;
+import com.orbitcore.mapper.AgentTaskStepMapper;
+import com.orbitcore.model.dto.StepResponse;
 import com.orbitcore.model.dto.SubmitTaskRequest;
 import com.orbitcore.model.dto.TaskResponse;
 import com.orbitcore.model.entity.AgentTask;
+import com.orbitcore.model.enums.TaskStatus;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,9 +27,15 @@ public class TaskService {
     private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[!-~]{1,128}$");
 
     private final AgentTaskMapper taskMapper;
+    private final AgentTaskAttemptMapper attemptMapper;
+    private final AgentTaskStepMapper stepMapper;
 
-    public TaskService(AgentTaskMapper taskMapper) {
+    public TaskService(AgentTaskMapper taskMapper,
+                       AgentTaskAttemptMapper attemptMapper,
+                       AgentTaskStepMapper stepMapper) {
         this.taskMapper = taskMapper;
+        this.attemptMapper = attemptMapper;
+        this.stepMapper = stepMapper;
     }
 
     public TaskResponse submitTask(String rawIdempotencyKey, SubmitTaskRequest request) {
@@ -77,6 +88,49 @@ public class TaskService {
                 .stream()
                 .map(t -> TaskResponse.fromEntity(t, false))
                 .toList();
+    }
+
+    public List<StepResponse> listTaskSteps(String taskId, Integer attemptNo) {
+        AgentTask task = taskMapper.selectByTaskId(taskId);
+        if (task == null) {
+            throw new BizException(HttpStatus.NOT_FOUND, "TASK_NOT_FOUND", "Task not found: " + taskId);
+        }
+        return stepMapper.listSteps(taskId, attemptNo)
+                .stream()
+                .map(StepResponse::fromEntity)
+                .toList();
+    }
+
+    @Transactional
+    public TaskResponse cancelTask(String taskId) {
+        AgentTask task = taskMapper.selectByTaskIdForUpdate(taskId);
+        if (task == null) {
+            throw new BizException(HttpStatus.NOT_FOUND, "TASK_NOT_FOUND", "Task not found: " + taskId);
+        }
+        if (TaskStatus.CANCELLED.name().equals(task.getStatus())) {
+            return TaskResponse.fromEntity(task, true);
+        }
+        if (TaskStatus.SUCCEEDED.name().equals(task.getStatus())
+                || TaskStatus.FAILED.name().equals(task.getStatus())) {
+            throw new BizException(HttpStatus.CONFLICT, "TASK_ALREADY_TERMINAL",
+                    "Cannot cancel task in terminal status: " + task.getStatus());
+        }
+
+        int updated = taskMapper.cancelTask(taskId);
+        if (updated != 1) {
+            AgentTask latest = taskMapper.selectByTaskId(taskId);
+            if (latest != null && TaskStatus.CANCELLED.name().equals(latest.getStatus())) {
+                return TaskResponse.fromEntity(latest, true);
+            }
+            throw new BizException(HttpStatus.CONFLICT, "CANCEL_CONFLICT",
+                    "Task status changed concurrently and could not be cancelled");
+        }
+
+        if (task.getAttemptNo() != null && task.getAttemptNo() > 0) {
+            attemptMapper.cancelRunningAttempt(taskId, task.getAttemptNo());
+        }
+        AgentTask cancelled = taskMapper.selectByTaskId(taskId);
+        return TaskResponse.fromEntity(cancelled, false);
     }
 
     private String validateIdempotencyKey(String rawKey) {

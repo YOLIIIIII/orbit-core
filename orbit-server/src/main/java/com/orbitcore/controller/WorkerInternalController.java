@@ -5,6 +5,10 @@ import com.orbitcore.model.dto.ClaimTaskRequest;
 import com.orbitcore.model.dto.ClaimTaskResponse;
 import com.orbitcore.model.dto.FinishTaskRequest;
 import com.orbitcore.model.dto.FinishTaskResponse;
+import com.orbitcore.model.dto.HeartbeatRequest;
+import com.orbitcore.model.dto.HeartbeatResponse;
+import com.orbitcore.model.dto.ReportStepRequest;
+import com.orbitcore.model.dto.ReportStepResponse;
 import com.orbitcore.service.WorkerRuntimeService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,6 +30,20 @@ public class WorkerInternalController {
     @PostMapping("/workers/claim")
     public ApiResponse<ClaimTaskResponse> claimTask(@Valid @RequestBody ClaimTaskRequest request) {
         return ApiResponse.ok(runtimeService.claimTask(request));
+    }
+
+    @PostMapping("/tasks/{taskId}/heartbeat")
+    public ApiResponse<HeartbeatResponse> heartbeat(
+            @PathVariable String taskId,
+            @Valid @RequestBody HeartbeatRequest request) {
+        return ApiResponse.ok(runtimeService.heartbeat(taskId, request));
+    }
+
+    @PostMapping("/tasks/{taskId}/steps")
+    public ApiResponse<ReportStepResponse> reportStep(
+            @PathVariable String taskId,
+            @Valid @RequestBody ReportStepRequest request) {
+        return ApiResponse.ok(runtimeService.reportStep(taskId, request));
     }
 
     @PostMapping("/tasks/{taskId}/finish")

@@ -32,6 +32,13 @@
         WHERE task_id = #{taskId}
     </select>
 
+    <select id="selectByTaskIdForUpdate" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        WHERE task_id = #{taskId}
+        FOR UPDATE
+    </select>
+
     <select id="selectByAppAndIdempotencyKey" resultType="com.orbitcore.model.entity.AgentTask">
         SELECT <include refid="BaseColumns"/>
         FROM agent_task
@@ -82,6 +89,53 @@
           AND status = 'PENDING'
           AND version = #{expectedVersion}
           AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+    </update>
+
+    <update id="renewLease">
+        UPDATE agent_task
+        SET lease_expire_at = TIMESTAMPADD(SECOND, #{leaseSeconds}, CURRENT_TIMESTAMP(3)),
+            version = version + 1
+        WHERE task_id = #{taskId}
+          AND status = 'RUNNING'
+          AND worker_id = #{workerId}
+          AND attempt_no = #{attemptNo}
+          AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
+          AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+    </update>
+
+    <select id="countActiveOwnedLease" resultType="int">
+        SELECT COUNT(1)
+        FROM agent_task
+        WHERE task_id = #{taskId}
+          AND status = 'RUNNING'
+          AND worker_id = #{workerId}
+          AND attempt_no = #{attemptNo}
+          AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
+          AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+    </select>
+
+    <update id="accumulateStepAndRenewLease">
+        UPDATE agent_task
+        SET used_steps = used_steps + 1,
+            used_tokens = used_tokens + #{stepTokens},
+            lease_expire_at = TIMESTAMPADD(SECOND, #{leaseSeconds}, CURRENT_TIMESTAMP(3)),
+            version = version + 1
+        WHERE task_id = #{taskId}
+          AND status = 'RUNNING'
+          AND worker_id = #{workerId}
+          AND attempt_no = #{attemptNo}
+          AND lease_expire_at &gt; CURRENT_TIMESTAMP(3)
+          AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+          AND used_steps &lt; max_steps
+    </update>
+
+    <update id="cancelTask">
+        UPDATE agent_task
+        SET status = 'CANCELLED',
+            finished_at = CURRENT_TIMESTAMP(3),
+            version = version + 1
+        WHERE task_id = #{taskId}
+          AND status IN ('PENDING', 'RUNNING')
     </update>
 
     <update id="finishTaskSucceeded">

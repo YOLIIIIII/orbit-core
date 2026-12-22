@@ -11,6 +11,8 @@ public interface AgentTaskMapper {
 
     AgentTask selectByTaskId(@Param("taskId") String taskId);
 
+    AgentTask selectByTaskIdForUpdate(@Param("taskId") String taskId);
+
     AgentTask selectByAppAndIdempotencyKey(@Param("appId") String appId,
                                            @Param("idempotencyKey") String idempotencyKey);
 
@@ -25,6 +27,23 @@ public interface AgentTaskMapper {
                     @Param("expectedVersion") Integer expectedVersion,
                     @Param("workerId") String workerId,
                     @Param("leaseSeconds") Integer leaseSeconds);
+
+    int renewLease(@Param("taskId") String taskId,
+                   @Param("workerId") String workerId,
+                   @Param("attemptNo") Integer attemptNo,
+                   @Param("leaseSeconds") Integer leaseSeconds);
+
+    int countActiveOwnedLease(@Param("taskId") String taskId,
+                              @Param("workerId") String workerId,
+                              @Param("attemptNo") Integer attemptNo);
+
+    int accumulateStepAndRenewLease(@Param("taskId") String taskId,
+                                    @Param("workerId") String workerId,
+                                    @Param("attemptNo") Integer attemptNo,
+                                    @Param("stepTokens") Integer stepTokens,
+                                    @Param("leaseSeconds") Integer leaseSeconds);
+
+    int cancelTask(@Param("taskId") String taskId);
 
     int finishTaskSucceeded(@Param("taskId") String taskId,
                             @Param("workerId") String workerId,

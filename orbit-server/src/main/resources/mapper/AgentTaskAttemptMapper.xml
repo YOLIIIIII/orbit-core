@@ -23,6 +23,25 @@
           AND attempt_no = #{attemptNo}
     </select>
 
+    <update id="renewAttemptLease">
+        UPDATE agent_task_attempt
+        SET lease_expire_at = TIMESTAMPADD(SECOND, #{leaseSeconds}, CURRENT_TIMESTAMP(3))
+        WHERE task_id = #{taskId}
+          AND attempt_no = #{attemptNo}
+          AND worker_id = #{workerId}
+          AND status = 'RUNNING'
+    </update>
+
+    <update id="cancelRunningAttempt">
+        UPDATE agent_task_attempt
+        SET status = 'CANCELLED',
+            finished_at = CURRENT_TIMESTAMP(3),
+            end_reason = 'USER_CANCELLED'
+        WHERE task_id = #{taskId}
+          AND attempt_no = #{attemptNo}
+          AND status = 'RUNNING'
+    </update>
+
     <update id="finishAttempt">
         UPDATE agent_task_attempt
         SET status = #{status},

@@ -13,6 +13,14 @@ public interface AgentTaskAttemptMapper {
     AgentTaskAttempt selectByTaskIdAndAttemptNo(@Param("taskId") String taskId,
                                                 @Param("attemptNo") Integer attemptNo);
 
+    int renewAttemptLease(@Param("taskId") String taskId,
+                          @Param("attemptNo") Integer attemptNo,
+                          @Param("workerId") String workerId,
+                          @Param("leaseSeconds") Integer leaseSeconds);
+
+    int cancelRunningAttempt(@Param("taskId") String taskId,
+                             @Param("attemptNo") Integer attemptNo);
+
     int finishAttempt(@Param("taskId") String taskId,
                       @Param("attemptNo") Integer attemptNo,
                       @Param("workerId") String workerId,
