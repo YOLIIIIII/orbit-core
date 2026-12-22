@@ -186,4 +186,72 @@
           AND retry_count &lt; max_retries
     </update>
 
+    <select id="selectDeadlineExceededCandidates" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        WHERE status IN ('PENDING', 'RUNNING')
+          AND task_deadline_at &lt;= CURRENT_TIMESTAMP(3)
+        ORDER BY task_deadline_at ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectLeaseExpiredCandidates" resultType="com.orbitcore.model.entity.AgentTask">
+        SELECT <include refid="BaseColumns"/>
+        FROM agent_task
+        WHERE status = 'RUNNING'
+          AND lease_expire_at &lt;= CURRENT_TIMESTAMP(3)
+          AND task_deadline_at &gt; CURRENT_TIMESTAMP(3)
+        ORDER BY lease_expire_at ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="failDeadlineExceededBySweep">
+        UPDATE agent_task
+        SET status = 'FAILED',
+            worker_id = NULL,
+            lease_expire_at = NULL,
+            error_code = 'TASK_TIMEOUT',
+            error_message = 'Task exceeded total deadline',
+            finished_at = CURRENT_TIMESTAMP(3),
+            total_latency_ms = GREATEST(0, TIMESTAMPDIFF(MICROSECOND, COALESCE(started_at, created_at), CURRENT_TIMESTAMP(3)) DIV 1000),
+            version = version + 1
+        WHERE id = #{id}
+          AND status = #{expectedStatus}
+          AND version = #{expectedVersion}
+          AND task_deadline_at &lt;= CURRENT_TIMESTAMP(3)
+    </update>
+
+    <update id="requeueLeaseExpiredBySweep">
+        UPDATE agent_task
+        SET status = 'PENDING',
+            retry_count = retry_count + 1,
+            worker_id = NULL,
+            lease_expire_at = NULL,
+            error_code = 'LEASE_EXPIRED',
+            error_message = 'Worker lease expired; requeued for retry',
+            version = version + 1
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND version = #{expectedVersion}
+          AND lease_expire_at &lt;= CURRENT_TIMESTAMP(3)
+          AND retry_count &lt; max_retries
+    </update>
+
+    <update id="failLeaseExpiredExhaustedBySweep">
+        UPDATE agent_task
+        SET status = 'FAILED',
+            worker_id = NULL,
+            lease_expire_at = NULL,
+            error_code = 'MAX_RETRIES_EXCEEDED',
+            error_message = 'Worker lease expired and max retries exhausted',
+            finished_at = CURRENT_TIMESTAMP(3),
+            total_latency_ms = GREATEST(0, TIMESTAMPDIFF(MICROSECOND, COALESCE(started_at, created_at), CURRENT_TIMESTAMP(3)) DIV 1000),
+            version = version + 1
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND version = #{expectedVersion}
+          AND lease_expire_at &lt;= CURRENT_TIMESTAMP(3)
+          AND retry_count &gt;= max_retries
+    </update>
+
 </mapper>

@@ -5,6 +5,7 @@ import com.orbitcore.common.HashUtils;
 import com.orbitcore.mapper.AgentTaskAttemptMapper;
 import com.orbitcore.mapper.AgentTaskMapper;
 import com.orbitcore.mapper.AgentTaskStepMapper;
+import com.orbitcore.model.dto.AttemptResponse;
 import com.orbitcore.model.dto.StepResponse;
 import com.orbitcore.model.dto.SubmitTaskRequest;
 import com.orbitcore.model.dto.TaskResponse;
@@ -87,6 +88,17 @@ public class TaskService {
         return taskMapper.listTasks(appId, status, offset, safeSize)
                 .stream()
                 .map(t -> TaskResponse.fromEntity(t, false))
+                .toList();
+    }
+
+    public List<AttemptResponse> listTaskAttempts(String taskId) {
+        AgentTask task = taskMapper.selectByTaskId(taskId);
+        if (task == null) {
+            throw new BizException(HttpStatus.NOT_FOUND, "TASK_NOT_FOUND", "Task not found: " + taskId);
+        }
+        return attemptMapper.listAttemptsByTaskId(taskId)
+                .stream()
+                .map(AttemptResponse::fromEntity)
                 .toList();
     }
 

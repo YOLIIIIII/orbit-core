@@ -1,6 +1,7 @@
 package com.orbitcore.controller;
 
 import com.orbitcore.common.ApiResponse;
+import com.orbitcore.model.dto.AttemptResponse;
 import com.orbitcore.model.dto.StepResponse;
 import com.orbitcore.model.dto.SubmitTaskRequest;
 import com.orbitcore.model.dto.TaskResponse;
@@ -46,6 +47,11 @@ public class TaskController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(taskService.listTasks(appId, status, page, size));
+    }
+
+    @GetMapping("/{taskId}/attempts")
+    public ApiResponse<List<AttemptResponse>> listTaskAttempts(@PathVariable String taskId) {
+        return ApiResponse.ok(taskService.listTaskAttempts(taskId));
     }
 
     @GetMapping("/{taskId}/steps")

@@ -4,6 +4,12 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.orbitcore.mapper.AgentTaskAttemptMapper">
 
+    <sql id="AttemptColumns">
+        id, task_id, attempt_no, worker_id, status, lease_expire_at,
+        started_at, finished_at, end_reason, finish_outcome,
+        finish_payload_hash, error_code, error_message, created_at, updated_at
+    </sql>
+
     <insert id="insertAttempt">
         INSERT INTO agent_task_attempt (
             task_id, attempt_no, worker_id, status, lease_expire_at, started_at
@@ -15,12 +21,17 @@
     </insert>
 
     <select id="selectByTaskIdAndAttemptNo" resultType="com.orbitcore.model.entity.AgentTaskAttempt">
-        SELECT id, task_id, attempt_no, worker_id, status, lease_expire_at,
-               started_at, finished_at, end_reason, finish_outcome,
-               finish_payload_hash, error_code, error_message, created_at, updated_at
+        SELECT <include refid="AttemptColumns"/>
         FROM agent_task_attempt
         WHERE task_id = #{taskId}
           AND attempt_no = #{attemptNo}
+    </select>
+
+    <select id="listAttemptsByTaskId" resultType="com.orbitcore.model.entity.AgentTaskAttempt">
+        SELECT <include refid="AttemptColumns"/>
+        FROM agent_task_attempt
+        WHERE task_id = #{taskId}
+        ORDER BY attempt_no ASC
     </select>
 
     <update id="renewAttemptLease">
@@ -37,6 +48,18 @@
         SET status = 'CANCELLED',
             finished_at = CURRENT_TIMESTAMP(3),
             end_reason = 'USER_CANCELLED'
+        WHERE task_id = #{taskId}
+          AND attempt_no = #{attemptNo}
+          AND status = 'RUNNING'
+    </update>
+
+    <update id="closeRunningAttemptBySweep">
+        UPDATE agent_task_attempt
+        SET status = #{status},
+            finished_at = CURRENT_TIMESTAMP(3),
+            end_reason = #{endReason},
+            error_code = #{errorCode},
+            error_message = #{errorMessage}
         WHERE task_id = #{taskId}
           AND attempt_no = #{attemptNo}
           AND status = 'RUNNING'

@@ -61,4 +61,18 @@ public interface AgentTaskMapper {
                                @Param("attemptNo") Integer attemptNo,
                                @Param("errorCode") String errorCode,
                                @Param("errorMessage") String errorMessage);
+
+    List<AgentTask> selectDeadlineExceededCandidates(@Param("limit") int limit);
+
+    List<AgentTask> selectLeaseExpiredCandidates(@Param("limit") int limit);
+
+    int failDeadlineExceededBySweep(@Param("id") Long id,
+                                    @Param("expectedStatus") String expectedStatus,
+                                    @Param("expectedVersion") Integer expectedVersion);
+
+    int requeueLeaseExpiredBySweep(@Param("id") Long id,
+                                   @Param("expectedVersion") Integer expectedVersion);
+
+    int failLeaseExpiredExhaustedBySweep(@Param("id") Long id,
+                                         @Param("expectedVersion") Integer expectedVersion);
 }

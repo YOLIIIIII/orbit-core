@@ -20,6 +20,12 @@ mybatis:
   configuration:
     map-underscore-to-camel-case: true
 
+orbit:
+  sweeper:
+    enabled: ${ORBIT_SWEEPER_ENABLED:true}
+    fixed-delay-ms: ${ORBIT_SWEEPER_FIXED_DELAY_MS:2000}
+    batch-size: ${ORBIT_SWEEPER_BATCH_SIZE:50}
+
 logging:
   level:
     com.orbitcore: INFO
