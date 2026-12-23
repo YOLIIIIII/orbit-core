@@ -43,27 +43,30 @@ flowchart TD
 
 ## MySQL 8.0 `EXPLAIN` 索引实测对比
 
-在本地 MySQL 8.0.32（`orbit_core.agent_task`）上，对领单查询的联合索引 `idx_claim (status, task_type, id)` 做了单任务类型（`=`）与多任务类型（`IN`）的执行计划对比：
+在本地 MySQL 8.0.32（`orbit_core.agent_task`）上，对领单 SQL 的联合索引 `idx_claim (status, task_type, id)` 做了单任务类型（`=`）与多任务类型（`IN`）的执行计划对比：
 
-| 查询条件 | 实际命中索引 (`key`) | `key_len` | `ref` | `filtered` | `Extra` | 结论 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `status = 'PENDING' AND task_type = 'mock_demo' ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED` | `idx_claim` | `356` | `const,const` | `100.00` | `NULL` | 完整命中前两列并利用第 3 列 `id` 有序性，**零 filesort** |
-| `status = 'PENDING' AND task_type IN ('mock_demo', 'interest_explore') ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED` | `idx_lease_sweep` | `98` | `const` | `20.00` | `Using where; Using filesort` | `IN` 破坏了联合索引后续列 `id` 的全局有序性，优化器改走 `status` 前缀并触发 `filesort` |
+| 执行计划指标 | 单任务类型 (`task_type = 'mock_demo'`) | 多任务类型 (`task_type IN ('mock_demo', 'interest_explore')`) |
+| :--- | :--- | :--- |
+| **命中索引 (`key`)** | `idx_claim` | `idx_lease_sweep` |
+| **索引长度 (`key_len`)** | `356` | `98` |
+| **匹配方式 (`ref`)** | `const,const` | `const` |
+| **过滤比例 (`filtered`)** | `100.00` | `20.00` |
+| **额外操作 (`Extra`)** | `NULL`（零排序） | `Using where; Using filesort` |
+| **结论** | 完整命中前两列并利用第 3 列 `id` 有序性，无额外排序 | `IN` 破坏 `id` 全局有序性，退化到 `status` 前缀并触发 `filesort` |
 
-工程取舍：高频轮询场景下，推荐每个 Worker 聚焦单一 `task_type`（或按类型拆分拉取），以稳定命中 `idx_claim` 避免额外排序开销。完整 `EXPLAIN` 原始命令与输出见 `docs/FAULT_EXPERIMENTS.md`。
+工程取舍：高频轮询场景下，推荐每个 Worker 聚焦单一 `task_type`（或按类型拆分拉取），稳定命中 `idx_claim` 避免排序开销。完整 `EXPLAIN` 命令见 `docs/FAULT_EXPERIMENTS.md`。
 
 ## V0.1 实验验证与可复现证据
 
 所有核心可靠性机制均已编写自动化验证脚本，并在本地环境（Windows 11 + JDK 17.0.6 + Maven 3.9.3 + MySQL 8.0.32 + Python 3.10.10）完成全量实测通过。
 
-| 阶段 | 验证脚本 | 覆盖的核心场景 | 本地实测结果 |
+| 阶段 | 验证脚本 | 覆盖的核心场景 | 本地实测 |
 | :--- | :--- | :--- | :--- |
 | **Stage 1** | `scripts/verify_stage1.py` | 并发幂等提交、同 Key 异载荷 `409`、6 并发 Worker 零重复领单、完成回调幂等与冲突校验 | **6/6 PASS** |
 | **Stage 2** | `scripts/verify_stage2.py` | 心跳续租与 `version` 递增（`1 -> 2`）、步骤重复上报不重复记账与冲突 `409`、`maxSteps` 硬上限与 `maxTokens` 预算熔断、协作式取消 | **4/4 PASS** |
-| **Stage 3** | `scripts/verify_stage3_faults.py` | 实验 1：Worker A 强杀/失联 -> 5s 租约过期自动回收 -> Worker B 接管且跨轮次共享预算 -> 旧 Worker A 迟到请求 `ABORT`/`409`<br>实验 2：`maxRetries=0` 耗尽终结 `FAILED(MAX_RETRIES_EXCEEDED)`<br>实验 3：30s 租约 + 10s 总超时假活兜底 `FAILED(TASK_TIMEOUT)` 且不重试 | **3/3 PASS** |
+| **Stage 3** | `scripts/verify_stage3_faults.py` | 实验 1：强杀失联 -> 5s 租约过期自动回收 -> Worker B 接管且跨轮次共享预算 -> 旧 Worker A 迟到请求 `ABORT`/`409`；实验 2：`maxRetries=0` 终结 `FAILED(MAX_RETRIES_EXCEEDED)`；实验 3：30s 租约 + 10s 总超时假活兜底 `FAILED(TASK_TIMEOUT)` 且不重试 | **3/3 PASS** |
 
-&lt;details&gt;
-&lt;summary&gt;展开查看本地控制台实测原始输出（Stage 1 / Stage 2 / Stage 3）&lt;/summary&gt;
+### 本地控制台实测原始输出（Stage 1 / Stage 2 / Stage 3）
 
 ```text
 > python scripts\verify_stage1.py
@@ -92,9 +95,7 @@ All Stage 2 checks passed!
 All Stage 3 fault-recovery experiments passed!
 ```
 
-&lt;/details&gt;
-
-更完整的实验步骤、`EXPLAIN` 原文与 JVM 运行参数核验记录请查看 `docs/FAULT_EXPERIMENTS.md`。
+完整实验步骤、`EXPLAIN` 原始命令与 JVM 运行参数核验记录请查看 `docs/FAULT_EXPERIMENTS.md`。
 
 ## 本地快速启动与复现（Windows 11 / MySQL 8）
 
