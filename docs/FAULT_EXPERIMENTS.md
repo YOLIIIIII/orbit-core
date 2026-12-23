@@ -1,6 +1,6 @@
-# 星枢 · OrbitCore V0.1 故障实验与索引 / JVM 实测档案
+# 星枢 · OrbitCore V0.1 故障实验、索引与并发压测实测档案
 
-本档案记录星枢（OrbitCore）V0.1 的可复现实验命令与本地实测原始输出，覆盖三阶段核心可靠性验证、MySQL `EXPLAIN` 索引执行计划对比以及 JVM 启动参数核验。
+本档案记录星枢（OrbitCore）V0.1 的可复现实验命令与本地实测原始输出，覆盖三阶段核心可靠性验证、MySQL `EXPLAIN` 索引执行计划对比、JVM 启动参数核验以及高并发领单压测与 JDK 17 G1GC 日志分析。
 
 ## 测试环境
 
@@ -106,10 +106,10 @@ mysql -u root -p -e "USE orbit_core; EXPLAIN SELECT * FROM agent_task WHERE stat
 
 ## 三、JVM 启动参数实测（Win11）
 
-在 `orbit-server` 目录下带显式堆大小、G1 垃圾收集器与 OOM 堆转储参数启动服务：
+在 `orbit-server` 目录下带显式堆大小、G1 垃圾收集器、OOM 堆转储与 JDK 17 统一 GC 日志启动服务：
 
 ```powershell
-mvn spring-boot:run "-Dspring-boot.run.jvmArguments=-Xms256m -Xmx256m -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError"
+mvn spring-boot:run "-Dspring-boot.run.jvmArguments=-Xms256m -Xmx256m -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -Xlog:gc*:file=gc.log:time,uptime,level,tags"
 ```
 
 在 Windows 11 下如果 `jps` 未加入全局 `Path`，可使用 PowerShell 查询实际运行的 Java 进程命令行：
@@ -124,8 +124,39 @@ Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Select-Object ProcessI
 D:\Soft\JDK\bin\java.exe -XX:TieredStopAtLevel=1 -Xms256m -Xmx256m -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -cp @C:\Users\YOLI\AppData\Local\Temp\spring-boot-15971913412592331710.argfile com.orbitcore.OrbitCoreApplication
 ```
 
-关键参数核验：
-- `-Xms256m -Xmx256m`：固定堆初始与最大容量为 256MB，避免开发/容器环境下堆动态扩缩抖动。
-- `-XX:+UseG1GC`：显式启用 JDK 17 默认的 G1 收集器。
-- `-XX:+HeapDumpOnOutOfMemoryError`：发生 OOM 时自动导出 `.hprof` 堆快照用于事后排查。
-- `-XX:TieredStopAtLevel=1`：`spring-boot:run` 开发模式自动附加的优化参数，关闭 C2 深度编译以加快本地启动速度（生产环境打成 Jar 运行时不会附加）。
+## 四、高并发领单压测与 G1GC 日志实测（V0.1 封板）
+
+### 1. 压测复现命令（`scripts/bench_concurrent_claim.py`）
+
+```powershell
+python scripts/bench_concurrent_claim.py --tasks 300 --workers 30
+python scripts/bench_concurrent_claim.py --tasks 500 --workers 50
+Select-String -Path D:\Projects\orbit-core\orbit-server\gc.log -Pattern "Pause Young|Pause Full|Pause Remark" | Select-Object -Last 20
+```
+
+### 2. 两档并发领单压测汇总
+
+| 压测档位 | Submit TPS | 端到端吞吐 | Claim P50 / P95 / P99 | Finish P50 / P95 / P99 | 重复 / 遗漏 / 异常 | Worker 负载均衡 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **300 任务 / 30 并发** | `625.2/s` | `349.6 tasks/s`（约 `699.1 req/s`） | `35.37 / 93.91 / 105.00 ms` | `35.27 / 63.05 / 80.08 ms` | `0 / 0 / 0` | `30/30` 参与，每线程 `8–11` 单（均值 `10.0`） |
+| **500 任务 / 50 并发** | `996.1/s` | `412.6 tasks/s`（约 `825.2 req/s`） | `55.86 / 91.28 / 110.23 ms` | `50.65 / 81.31 / 100.47 ms` | `0 / 0 / 0` | `50/50` 参与，每线程 `8–12` 单（均值 `10.0`） |
+
+关键观察：
+- **零重复、零遗漏、无饥饿**：两档共 800 条高并发任务抢单 100% 精准分配，50 个并发 Worker 线程负载均衡（每人 8–12 单），验证了 `FOR UPDATE SKIP LOCKED` 无阻塞跳过已锁行的并发能力。
+- **延迟来源定位（连接池排队 vs 行锁）**：从 30 并发升至 50 并发，吞吐从 `699.1 req/s` 增至 `825.2 req/s`，Claim P50 从 `35.37ms` 升至 `55.86ms`，而 P99 仅从 `105.00ms` 微涨至 `110.23ms`。主要延迟增量来自 Spring Boot 默认 HikariCP 10 连接池的排队等待，而非 MySQL 行锁死等。
+
+### 3. 压测期间 G1GC 日志实测摘录（`-Xms256m -Xmx256m -XX:+UseG1GC`）
+
+```text
+[2026-12-23T16:39:08.084+0800][0.857s][info][gc] GC(2) Pause Young (Concurrent Start) (Metadata GC Threshold) 70M->11M(256M) 4.116ms
+[2026-12-23T16:39:08.084+0800][0.861s][info][gc] GC(3) Pause Remark 12M->12M(256M) 0.808ms
+[2026-12-23T16:39:08.736+0800][1.510s][info][gc] GC(4) Pause Young (Concurrent Start) (Metadata GC Threshold) 95M->17M(256M) 6.191ms
+[2026-12-23T16:39:08.738+0800][1.515s][info][gc] GC(5) Pause Remark 17M->17M(256M) 1.012ms
+[2026-12-23T16:40:04.854+0800][57.626s][info][gc] GC(6) Pause Young (Normal) (G1 Evacuation Pause) 157M->26M(256M) 7.908ms
+[2026-12-23T16:40:10.009+0800][62.782s][info][gc] GC(7) Pause Young (Normal) (G1 Evacuation Pause) 159M->26M(256M) 5.511ms
+[2026-12-23T16:40:10.939+0800][63.712s][info][gc] GC(8) Pause Young (Normal) (G1 Evacuation Pause) 168M->29M(256M) 2.856ms
+```
+
+GC 日志分析结论：
+- **启动阶段（`GC(0)–GC(5)`）**：`GC(2)/GC(4)` 由 `Metadata GC Threshold` 触发，属于 Spring Boot 启动加载类导致元空间扩容引发的并发标记，Remark 停顿仅 `0.81ms / 1.01ms`。
+- **压测阶段（`GC(6)–GC(8)`）**：两档共 800 条任务（约 2400 次请求）期间，256MB 堆仅触发 **3 次 Young GC，0 次 Full GC**；每次回收约 `131–139MB` 短生命周期对象，回收后存活堆稳定在 `26–29MB`（占堆约 11%，无内存泄漏迹象），最大 STW 停顿仅 **`7.908ms`**，证明 GC 并非高并发接口延迟瓶颈。
