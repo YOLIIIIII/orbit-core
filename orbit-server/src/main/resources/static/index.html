@@ -1,0 +1,2239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星枢 · OrbitCore Runtime Console</title>
+  <style>
+    /* ============================================================
+       星枢 · OrbitCore Runtime Console — 精密工程控制台重构版
+       设计原则：克制、精密、清爽、有秩序；零渐变、零玻璃拟态、零外部依赖
+       ============================================================ */
+    :root {
+      /* 方案 A1-b：甜粉丁香紫 × 柔紫分层 × 淡奶油探索卡（零渐变） */
+      --bg: #E6DFF3;
+      --surface: #FCFBFE;
+      --surface-header: #F5F1FC;
+      --surface-left: #F9F7FD;
+      --surface-subtle: #F4F0FA;
+      --surface-hover: #F1ECFA;
+      --selected: #EFE8FE;
+
+      --primary: #926BE6;
+      --primary-hover: #7E57D6;
+      --primary-ring: rgba(146, 107, 230, 0.20);
+      --gold: #E8C057;
+      --gold-ink: #9A7420;
+      --gold-soft: #FFFDF4;
+      --gold-tag-bg: #FCF6E3;
+      --gold-border: #EFE4BE;
+
+      --ink: #322A42;
+      --ink-secondary: #605773;
+      --ink-muted: #8A819E;
+      --border: #DDD5EE;
+      --border-subtle: #ECE7F6;
+
+      /* 语义状态色 */
+      --ok: #20805E;
+      --ok-bg: #E6F6EF;
+      --warn: #A87C20;
+      --warn-bg: #FBF5E4;
+      --err: #C74A5E;
+      --err-bg: #FDECEF;
+      --err-border: #F4CBD3;
+      --neutral-bg: #EFEBF6;
+
+      /* 排版与几何 Tokens */
+      --sans: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      --radius-lg: 12px;
+      --radius-md: 8px;
+      --radius-sm: 6px;
+      --shadow-xs: 0 1px 3px rgba(64, 48, 104, 0.05);
+
+      --topbar-h: 54px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+    }
+
+    body {
+      font-family: var(--sans);
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ============================================================
+       顶部导航栏（54px 精密单行，无欢迎横幅）
+       ============================================================ */
+    header {
+      height: var(--topbar-h);
+      background: var(--surface-header);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      z-index: 30;
+    }
+    .header-inner {
+      max-width: 1600px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--radius-md);
+      background: var(--selected);
+      border: 1px solid #DFD7EE;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: 0.1px;
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+    .brand-title .en {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--primary);
+    }
+    .brand-title .role {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      letter-spacing: 0.4px;
+      padding-left: 7px;
+      border-left: 1px solid var(--border);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .health-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+    .health-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ink-muted);
+    }
+    .health-dot.ok { background: var(--ok); }
+    .health-dot.err { background: var(--err); }
+    .v-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--border);
+    }
+
+    /* 精密 Switch */
+    .switch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .switch-wrap input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .switch-track {
+      width: 30px;
+      height: 17px;
+      border-radius: 999px;
+      background: #D8D4E2;
+      position: relative;
+      transition: background 0.16s ease;
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      transition: transform 0.16s ease;
+    }
+    .switch-wrap input:checked + .switch-track { background: var(--primary); }
+    .switch-wrap input:checked + .switch-track::after { transform: translateX(13px); }
+
+    /* 统一按钮体系（6–8px 圆角，纯色无渐变） */
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 5px 11px;
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    button:hover {
+      background: var(--surface-hover);
+      border-color: #D6D1E2;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-icon {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      color: var(--ink-secondary);
+    }
+    .btn-icon.spinning svg { animation: spinOnce 0.45s ease; }
+    @keyframes spinOnce {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+      padding: 6px 13px;
+    }
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+      color: #FFFFFF;
+    }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--ink-secondary);
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+    }
+    .btn-ghost:hover {
+      background: var(--surface-hover);
+      border-color: transparent;
+      color: var(--ink);
+    }
+    .btn-danger {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err);
+    }
+    .btn-danger:hover {
+      background: #F9DFE3;
+      border-color: var(--err);
+    }
+
+    /* ============================================================
+       主工作台容器（桌面端锁死视口高度，左右面板各自内部滚动，无整页多余滚动）
+       ============================================================ */
+    main {
+      max-width: 1600px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 14px 24px 0;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* ============================================================
+       紧凑运行概览条（突出数值与真实统计口径，去除装饰图标块）
+       ============================================================ */
+    .overview-bar {
+      background: var(--surface-header);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-xs);
+      display: flex;
+      align-items: stretch;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .overview-scope {
+      padding: 10px 16px;
+      background: var(--surface-subtle);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      min-width: 152px;
+      flex-shrink: 0;
+    }
+    .scope-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--primary);
+      letter-spacing: 0.3px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .scope-tag .star { color: var(--gold); font-size: 11px; }
+    .scope-desc {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 150px;
+    }
+
+    .metrics-strip {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .metric-cell {
+      padding: 10px 18px;
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      min-width: 0;
+    }
+    .metric-cell:last-child { border-right: none; }
+    .metric-label {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .m-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .m-dot.total { background: var(--primary); }
+    .m-dot.active { background: var(--gold); }
+    .m-dot.ok { background: var(--ok); }
+    .m-dot.err { background: var(--err); }
+    .m-dot.tok { background: #9C85CE; }
+
+    .metric-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .metric-val {
+      font-variant-numeric: tabular-nums;
+      font-size: 21px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.2;
+      letter-spacing: -0.3px;
+    }
+    .metric-sub {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .metric-sub .c-ok { color: var(--ok); font-weight: 500; }
+    .metric-sub .c-err { color: var(--err); font-weight: 500; }
+    .metric-sub .c-run { color: var(--warn); font-weight: 500; }
+
+    /* ============================================================
+       双栏工作区（独立内部滚动）
+       ============================================================ */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 368px minmax(0, 1fr);
+      gap: 14px;
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-xs);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* 左侧任务列表面板（比背景更轻盈的淡紫面） */
+    aside.panel {
+      background: var(--surface-left);
+    }
+    .list-head {
+      padding: 11px 14px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      flex-shrink: 0;
+    }
+    .list-head-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .list-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .list-updated {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .seg-tabs {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 2px;
+      background: var(--surface-subtle);
+      padding: 3px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+    }
+    .seg-tab {
+      text-align: center;
+      font-size: 11.5px;
+      padding: 4px 2px;
+      border-radius: var(--radius-sm);
+      color: var(--ink-secondary);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .seg-tab:hover { color: var(--primary); }
+    .seg-tab.active {
+      background: var(--primary);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    .filter-inputs {
+      display: flex;
+      gap: 6px;
+    }
+    .filter-inputs input, .filter-inputs select {
+      font-family: inherit;
+      font-size: 12px;
+      padding: 5px 9px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      color: var(--ink);
+      outline: none;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .filter-inputs input:focus, .filter-inputs select:focus {
+      border-color: var(--primary);
+      background: var(--surface);
+      box-shadow: 0 0 0 2px var(--primary-ring);
+    }
+    .filter-inputs input { flex: 1; min-width: 0; }
+
+    /* 紧凑高密度任务列表 */
+    .task-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px;
+      overscroll-behavior: contain;
+    }
+    .task-list::-webkit-scrollbar,
+    .detail-scroll::-webkit-scrollbar { width: 5px; }
+    .task-list::-webkit-scrollbar-thumb,
+    .detail-scroll::-webkit-scrollbar-thumb { background: #DDD8E8; border-radius: 999px; }
+
+    .task-row {
+      padding: 9px 11px;
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      position: relative;
+      border-bottom: 1px solid var(--border-subtle);
+      transition: background 0.13s ease;
+    }
+    .task-row:last-child { border-bottom: none; }
+    .task-row:hover { background: var(--surface-hover); }
+    .task-row.selected {
+      background: var(--selected);
+      border-bottom-color: transparent;
+    }
+    .task-row.selected::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 7px;
+      bottom: 7px;
+      width: 2.5px;
+      border-radius: 0 2px 2px 0;
+      background: var(--primary);
+    }
+    .task-line1 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .task-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-line2 {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-line2.muted-mono {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+    .task-line3 {
+      margin-top: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .task-line3-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .id-copy-btn {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 4px;
+      margin-left: -4px;
+      border-radius: 4px;
+      transition: background 0.13s ease, color 0.13s ease;
+    }
+    .id-copy-btn:hover {
+      background: rgba(121, 100, 173, 0.12);
+      color: var(--primary);
+    }
+
+    /* 状态徽章 */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1.5px 7px;
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .badge .bdot { width: 5px; height: 5px; border-radius: 50%; }
+    .badge-SUCCEEDED { background: var(--ok-bg); color: var(--ok); }
+    .badge-SUCCEEDED .bdot { background: var(--ok); }
+    .badge-RUNNING { background: var(--warn-bg); color: var(--warn); }
+    .badge-RUNNING .bdot { background: var(--gold); animation: blink 1.6s ease-in-out infinite; }
+    .badge-PENDING { background: var(--selected); color: var(--primary); }
+    .badge-PENDING .bdot { background: var(--primary); }
+    .badge-FAILED { background: var(--err-bg); color: var(--err); }
+    .badge-FAILED .bdot { background: var(--err); }
+    .badge-CANCELLED { background: var(--neutral-bg); color: var(--ink-secondary); }
+    .badge-CANCELLED .bdot { background: var(--ink-muted); }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    /* ============================================================
+       右侧任务详情面板（内部独立滚动，清晰的阅读层级）
+       ============================================================ */
+    .detail-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .detail-body {
+      padding: 18px 24px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* 1. 任务头部 */
+    .detail-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding-bottom: 13px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .detail-title-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    .detail-title {
+      font-size: 17.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .detail-meta-line {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .detail-meta-line code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      padding: 0 5px;
+      border-radius: 4px;
+    }
+    .detail-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* 2. 执行结果（中性浅底 + 克制星光金左侧细标，弱化大面积黄色块） */
+    .result-box {
+      background: var(--gold-soft);
+      border: 1px solid var(--gold-border);
+      border-left: 2.5px solid var(--gold);
+      border-radius: var(--radius-md);
+      padding: 13px 16px;
+    }
+    .result-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 7px;
+      flex-wrap: wrap;
+    }
+    .result-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .result-label .star { color: var(--gold); font-size: 12px; }
+    .star-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      background: var(--gold-tag-bg);
+      color: var(--gold-ink);
+      border: 1px solid var(--gold-border);
+      padding: 1px 7px;
+      border-radius: var(--radius-sm);
+    }
+    .result-text {
+      font-size: 14px;
+      line-height: 1.75;
+      color: var(--ink);
+      max-width: 78ch;
+      white-space: pre-wrap;
+    }
+    .result-text.clamped {
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .result-foot {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .text-link-btn {
+      font-size: 12px;
+      color: var(--primary);
+      background: transparent;
+      border: none;
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+    }
+    .text-link-btn:hover { background: var(--selected); color: var(--primary-hover); }
+
+    .error-box {
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      border-left: 2.5px solid var(--err);
+      border-radius: var(--radius-md);
+      padding: 12px 15px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      color: #8E2837;
+    }
+    .error-box-title { font-size: 13px; font-weight: 600; }
+    .error-box-msg { font-size: 12.5px; margin-top: 2px; line-height: 1.55; word-break: break-word; }
+
+    /* 3. 预算与运行参数 */
+    .budget-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    .budget-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .budget-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+    .budget-num {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .budget-num span { color: var(--ink-muted); font-weight: 400; }
+    .bar-track {
+      height: 5px;
+      background: #E8E2F4;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.2s ease;
+    }
+    .bar-fill.steps { background: var(--primary); }
+    .bar-fill.tokens { background: var(--gold); }
+    .bar-fill.warn { background: #D4912A; }
+    .bar-fill.full { background: var(--err); }
+
+    /* 可折叠运行参数 */
+    .tech-details {
+      border-top: 1px solid var(--border-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 8px 0;
+    }
+    .tech-summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      user-select: none;
+    }
+    .tech-summary::-webkit-details-marker { display: none; }
+    .tech-summary:hover { color: var(--primary); }
+    .tech-chevron { transition: transform 0.16s ease; color: var(--ink-muted); }
+    .tech-details[open] .tech-chevron { transform: rotate(180deg); }
+    .tech-grid {
+      margin-top: 9px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px 18px;
+      padding: 10px 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      font-size: 12px;
+    }
+    .tech-kv {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .tech-k { font-size: 11px; color: var(--ink-muted); }
+    .tech-v {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 4. 下划线标签页 */
+    .detail-tabs {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .dtab-btn {
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      padding: 5px 2px 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      margin-bottom: -1px;
+    }
+    .dtab-btn:hover { background: transparent; color: var(--primary); }
+    .dtab-btn.active {
+      color: var(--primary);
+      font-weight: 600;
+      border-bottom-color: var(--primary);
+    }
+
+    /* ============================================================
+       核心品牌组件：精密执行轨迹（连续轨道线 + 紧凑节点 + 失败默认展开）
+       ============================================================ */
+    .trace-list {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .trace-list::before {
+      content: "";
+      position: absolute;
+      left: 11px;
+      top: 14px;
+      bottom: 14px;
+      width: 1.5px;
+      background: #DFDBE8;
+    }
+    .trace-item {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+    }
+    .trace-node {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      z-index: 1;
+      margin-top: 6px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+    }
+    .trace-node.model { border-color: var(--primary); color: var(--primary); background: var(--selected); }
+    .trace-node.tool { border-color: var(--gold); color: var(--gold-ink); background: var(--gold-tag-bg); }
+    .trace-node.finalize { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+    .trace-node.failed { border-color: var(--err); color: var(--err); background: var(--err-bg); }
+    .trace-node.other { border-color: #9A93AB; color: var(--ink-secondary); background: var(--neutral-bg); }
+
+    .trace-content { flex: 1; min-width: 0; }
+    .trace-row {
+      padding: 7px 10px;
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.13s ease;
+    }
+    .trace-row:hover { background: var(--surface-hover); }
+    .trace-item.open .trace-row { background: var(--surface-subtle); }
+    .trace-left {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .trace-idx {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .trace-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .trace-summary {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .trace-right {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-shrink: 0;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .trace-tok {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--primary);
+      background: var(--selected);
+      padding: 1px 6px;
+      border-radius: var(--radius-sm);
+    }
+    .trace-chev { transition: transform 0.16s ease; color: var(--ink-muted); }
+    .trace-item.open .trace-chev { transform: rotate(180deg); }
+
+    .trace-detail {
+      display: none;
+      margin: 4px 10px 8px;
+      padding: 10px 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      flex-direction: column;
+      gap: 6px;
+    }
+    .trace-item.open .trace-detail { display: flex; }
+    .trace-kv { line-height: 1.6; word-break: break-word; }
+    .trace-kv strong { color: var(--ink); font-weight: 600; margin-right: 6px; }
+    .trace-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+    }
+
+    /* 轮次表与 JSON */
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    th {
+      color: var(--ink-muted);
+      font-weight: 500;
+      font-size: 11.5px;
+      background: var(--surface-subtle);
+    }
+    td { color: var(--ink); }
+    tr:hover td { background: var(--surface-subtle); }
+    .mono { font-family: var(--mono); font-size: 11.5px; }
+
+    pre {
+      background: #2A2536;
+      color: #ECE9F4;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+      overflow-x: auto;
+      max-height: 320px;
+    }
+
+    /* ============================================================
+       统一空状态 / 加载 / 异常状态（简洁、克制、零拟人化）
+       ============================================================ */
+    .state-box {
+      padding: 36px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      color: var(--ink-secondary);
+      min-height: 220px;
+    }
+    .state-box.full { min-height: 360px; }
+    .state-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+    .state-sub { font-size: 12px; color: var(--ink-muted); max-width: 260px; line-height: 1.55; }
+
+    /* ============================================================
+       极简页脚（28px）
+       ============================================================ */
+    footer {
+      max-width: 1600px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 7px 24px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+    footer .star { color: var(--gold); margin: 0 3px; }
+
+    /* ============================================================
+       统一弹窗表单
+       ============================================================ */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(48, 43, 61, 0.34);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 60;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      width: 100%;
+      max-width: 520px;
+      box-shadow: 0 18px 42px rgba(48, 43, 61, 0.16);
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-head h3 { font-size: 14.5px; font-weight: 600; color: var(--ink); }
+    .modal-body { padding: 15px 18px; display: flex; flex-direction: column; gap: 11px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 12px; font-weight: 500; color: var(--ink-secondary); }
+    .field input, .field textarea, .field select {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      color: var(--ink);
+      outline: none;
+    }
+    .field input:focus, .field textarea:focus, .field select:focus {
+      border-color: var(--primary);
+      background: var(--surface);
+      box-shadow: 0 0 0 2px var(--primary-ring);
+    }
+    .field textarea { min-height: 82px; resize: vertical; }
+    .modal-footer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      background: var(--surface-subtle);
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--ink);
+      color: #FFFFFF;
+      padding: 8px 14px;
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      box-shadow: 0 8px 20px rgba(48, 43, 61, 0.22);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.18s ease;
+      pointer-events: none;
+      z-index: 70;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* 响应式适配（1366x768、1280px 及小屏自然降级） */
+    @media (max-width: 1200px) {
+      .overview-scope { display: none; }
+      .workspace { grid-template-columns: 330px minmax(0, 1fr); }
+      .tech-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 960px) {
+      html, body { height: auto; }
+      .header-inner, main, footer { padding-left: 16px; padding-right: 16px; }
+      .metrics-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; }
+      .panel { max-height: none; }
+      .task-list { max-height: 360px; }
+      .budget-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <!-- 星枢品牌线性徽标（保留与星屿的系列关联） -->
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-24 12 12)" stroke="#E8C057" stroke-width="1.6"/>
+            <circle cx="12" cy="12" r="3.4" fill="#926BE6"/>
+            <path d="M18.6 4.2L19.1 5.6L20.5 6.1L19.1 6.6L18.6 8L18.1 6.6L16.7 6.1L18.1 5.6L18.6 4.2Z" fill="#E8C057"/>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>星枢</span>
+          <span class="en">OrbitCore</span>
+          <span class="role">Runtime Console</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="health-indicator" id="healthStatus">
+          <span class="health-dot" id="healthDot"></span>
+          <span id="healthText">检查服务中</span>
+        </div>
+        <span class="v-sep"></span>
+        <label class="switch-wrap" title="每 3 秒自动同步">
+          <input type="checkbox" id="autoRefresh" checked />
+          <span class="switch-track"></span>
+          <span>自动刷新</span>
+        </label>
+        <button class="btn-icon" id="refreshBtn" title="立即刷新">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+        <button class="btn-primary" id="openSubmitBtn">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          提交任务
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 紧凑运行概览条（明确标示当前筛选列表口径，不误导为全库统计） -->
+    <section class="overview-bar" aria-label="运行概览">
+      <div class="overview-scope">
+        <span class="scope-tag"><span class="star">✦</span> 运行概览</span>
+        <span class="scope-desc" id="scopeDesc">统计口径：当前列表</span>
+      </div>
+      <div class="metrics-strip">
+        <div class="metric-cell">
+          <div class="metric-label"><span class="m-dot total"></span>列表任务数</div>
+          <div class="metric-row">
+            <span class="metric-val" id="kpiTotal">-</span>
+            <span class="metric-sub" id="kpiTotalSub">分页上限 50</span>
+          </div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label"><span class="m-dot active"></span>运行 / 排队</div>
+          <div class="metric-row">
+            <span class="metric-val" id="kpiActive">-</span>
+            <span class="metric-sub" id="kpiActiveSub">运行 0 · 排队 0</span>
+          </div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label"><span class="m-dot ok"></span>执行成功</div>
+          <div class="metric-row">
+            <span class="metric-val" id="kpiSucceeded">-</span>
+            <span class="metric-sub" id="kpiSucceededSub">占比 -</span>
+          </div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label"><span class="m-dot err"></span>失败 / 取消</div>
+          <div class="metric-row">
+            <span class="metric-val" id="kpiFailed">-</span>
+            <span class="metric-sub" id="kpiFailedSub">失败 0 · 取消 0</span>
+          </div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label"><span class="m-dot tok"></span>Token 消耗</div>
+          <div class="metric-row">
+            <span class="metric-val" id="kpiTokens">-</span>
+            <span class="metric-sub">当前列表累计</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 双栏独立滚动工作区 -->
+    <section class="workspace">
+      <!-- 左侧任务列表 -->
+      <aside class="panel">
+        <div class="list-head">
+          <div class="list-head-top">
+            <span class="list-title">任务队列与历史</span>
+            <span class="list-updated" id="lastUpdated">-</span>
+          </div>
+          <div class="seg-tabs" id="statusTabs">
+            <span class="seg-tab active" data-status="" title="全部状态">全部</span>
+            <span class="seg-tab" data-status="PENDING" title="PENDING">排队</span>
+            <span class="seg-tab" data-status="RUNNING" title="RUNNING">运行</span>
+            <span class="seg-tab" data-status="SUCCEEDED" title="SUCCEEDED">成功</span>
+            <span class="seg-tab" data-status="FAILED" title="FAILED">失败</span>
+            <span class="seg-tab" data-status="CANCELLED" title="CANCELLED">取消</span>
+          </div>
+          <div class="filter-inputs">
+            <input type="text" id="appIdFilter" placeholder="按 appId 过滤（如 wonder-orbit-v02）" />
+            <select id="pageSizeSelect" title="每页加载条数">
+              <option value="20">20 条</option>
+              <option value="50" selected>50 条</option>
+              <option value="100">100 条</option>
+            </select>
+          </div>
+        </div>
+        <div class="task-list" id="taskList">
+          <div class="state-box">
+            <div class="state-sub">正在读取任务列表...</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 右侧任务详情 -->
+      <section class="panel" id="detailPanel">
+        <div class="detail-scroll" id="detailContent">
+          <div class="state-box full">
+            <div class="state-title">暂无可查看的任务</div>
+            <div class="state-sub">点击左侧任务记录，查看执行结果、预算消耗与完整轨迹。</div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer>
+    <span>本地托管 · 零外部依赖</span>
+    <span>OrbitCore <span class="star">✦</span> V0.3</span>
+  </footer>
+
+  <!-- 提交新任务弹窗 -->
+  <div class="modal-backdrop" id="submitModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>提交异步任务</h3>
+        <button class="btn-ghost" id="closeModalBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label>快捷模板</label>
+          <select id="presetSelect">
+            <option value="wonder">星屿 · 兴趣探索 (interest_explore)</option>
+            <option value="wonder_live">星屿 · Live 探索 (interest_explore_live)</option>
+            <option value="mock">调度底座 · 演示任务 (mock_demo)</option>
+          </select>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>appId</label>
+            <input id="fAppId" value="wonder-orbit-v02" />
+          </div>
+          <div class="field">
+            <label>taskType</label>
+            <input id="fTaskType" value="interest_explore" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Idempotency-Key（幂等键）</label>
+          <div style="display:flex;gap:6px;">
+            <input id="fIdemKey" style="flex:1;" />
+            <button type="button" id="regenKeyBtn">重新生成</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>步数上限 (maxSteps)</label>
+            <input id="fMaxSteps" type="number" value="10" min="1" />
+          </div>
+          <div class="field">
+            <label>Token 上限 (maxTokens)</label>
+            <input id="fMaxTokens" type="number" value="10000" min="100" />
+          </div>
+          <div class="field">
+            <label>最大重试 (maxRetries)</label>
+            <input id="fMaxRetries" type="number" value="0" min="0" />
+          </div>
+          <div class="field">
+            <label>总超时秒数 (timeoutSeconds)</label>
+            <input id="fTimeout" type="number" value="120" min="5" />
+          </div>
+        </div>
+        <div class="field">
+          <label>入参载荷 (inputPayload JSON)</label>
+          <textarea id="fPayload"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelModalBtn">取消</button>
+        <button class="btn-primary" id="confirmSubmitBtn">确认提交</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // ============================================================
+    // 星枢 Runtime Console 核心逻辑（保留全部现有 API 与生命周期语义）
+    // ============================================================
+    const state = {
+      tasks: [],
+      selectedTaskId: null,
+      statusFilter: "",
+      appIdFilter: "",
+      pageSize: 50,
+      activeTab: "steps",
+      timer: null,
+      healthy: true,
+      listReqSeq: 0,
+      detailReqSeq: 0,
+      expandedSteps: new Set(),
+      expandedDirections: new Set(),
+      initializedTasks: new Set(),
+      metaOpen: false,
+      lastListHash: "",
+      lastDetailHash: "",
+    };
+
+    const STATUS_CN = {
+      PENDING: "排队中",
+      RUNNING: "运行中",
+      SUCCEEDED: "已成功",
+      FAILED: "已失败",
+      CANCELLED: "已取消",
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2300);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function copyText(text, label = "已复制") {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(label);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showToast(label);
+      }
+    }
+
+    function getTaskDisplayName(taskType) {
+      const t = String(taskType || "");
+      if (t === "interest_explore_live") return "星屿 · 兴趣探索 (Live)";
+      if (t === "interest_explore" || t.startsWith("interest_explore_")) return "星屿 · 兴趣探索";
+      if (t === "mock_demo") return "调度底座 · 演示任务";
+      return t || "未命名任务";
+    }
+
+    function hasMappedDisplayName(taskType) {
+      const t = String(taskType || "");
+      return t === "interest_explore_live" || t === "interest_explore" || t.startsWith("interest_explore_") || t === "mock_demo";
+    }
+
+    function getRealTaskSummary(task) {
+      const inp = task.inputPayload || {};
+      if (typeof inp.goal === "string" && inp.goal.trim()) return inp.goal.trim();
+      if (typeof inp.prompt === "string" && inp.prompt.trim()) return inp.prompt.trim();
+      if (typeof inp.query === "string" && inp.query.trim()) return inp.query.trim();
+      const dir = task.resultPayload?.final?.direction;
+      if (typeof dir === "string" && dir.trim()) return dir.trim();
+      return "";
+    }
+
+    function shortId(id) {
+      const s = String(id || "");
+      if (s.length <= 15) return s;
+      return `${s.slice(0, 8)}…${s.slice(-4)}`;
+    }
+
+    function fmtShortDate(iso) {
+      if (!iso) return "-";
+      const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+      if (!m) return String(iso).slice(0, 16);
+      return `${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+    }
+
+    function fmtFullDate(iso) {
+      if (!iso) return "-";
+      return String(iso).replace("T", " ").slice(0, 19);
+    }
+
+    function fmtTimeOnly(iso) {
+      if (!iso) return "-";
+      const s = String(iso).replace("T", " ");
+      return s.slice(11, 19) || s;
+    }
+
+    function fmtMs(ms) {
+      if (ms === null || ms === undefined) return "-";
+      if (ms < 1000) return `${ms}ms`;
+      return `${(ms / 1000).toFixed(2)}s`;
+    }
+
+    // 统一克制的线性 SVG 状态图标（无拟人化、无表情）
+    function svgEmptyFilter() {
+      return `
+        <svg width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <circle cx="22" cy="22" r="12" fill="#FAF9FC" stroke="#926BE6" stroke-width="1.6"/>
+          <line x1="31" y1="31" x2="39" y2="39" stroke="#926BE6" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M22 16.5L23.2 20.1L26.8 21.3L23.2 22.5L22 26.1L20.8 22.5L17.2 21.3L20.8 20.1L22 16.5Z" fill="#E8C057"/>
+        </svg>
+      `;
+    }
+
+    function svgEmptySystem() {
+      return `
+        <svg width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <ellipse cx="24" cy="24" rx="18" ry="8" transform="rotate(-18 24 24)" stroke="#BDB4CE" stroke-width="1.4" stroke-dasharray="3 3.5"/>
+          <circle cx="24" cy="24" r="4" fill="#EFEBF7" stroke="#926BE6" stroke-width="1.5"/>
+          <path d="M35 14L36 16.8L38.8 17.8L36 18.8L35 21.6L34 18.8L31.2 17.8L34 16.8L35 14Z" fill="#E8C057"/>
+        </svg>
+      `;
+    }
+
+    function svgConnError() {
+      return `
+        <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <circle cx="24" cy="24" r="15" fill="#FCEEEF" stroke="#EABAC1" stroke-width="1.4"/>
+          <line x1="24" y1="16" x2="24" y2="25" stroke="#BE3E50" stroke-width="1.8" stroke-linecap="round"/>
+          <circle cx="24" cy="30.5" r="1.2" fill="#BE3E50"/>
+        </svg>
+      `;
+    }
+
+    // 准确反映步骤真实语义（不虚构模型内部思考过程）
+    function getStepMeta(step) {
+      const isFail = step.status === "FAILED" || step.stepType === "STOP";
+      if (isFail) {
+        return {
+          cls: "failed",
+          title: step.stepType === "STOP" ? "执行终止" : "步骤失败",
+          icon: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+        };
+      }
+      if (step.stepType === "MODEL_CALL") {
+        return {
+          cls: "model",
+          title: "模型调用",
+          icon: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>`,
+        };
+      }
+      if (step.stepType === "TOOL_CALL") {
+        return {
+          cls: "tool",
+          title: "工具调用",
+          icon: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+        };
+      }
+      if (step.stepType === "FINALIZE") {
+        return {
+          cls: "finalize",
+          title: "结果收尾",
+          icon: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+        };
+      }
+      return {
+        cls: "other",
+        title: step.stepType || "执行步骤",
+        icon: `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="5"/></svg>`,
+      };
+    }
+
+    function buildStepSummary(step) {
+      const inp = String(step.inputSummary || "");
+      const out = String(step.outputSummary || "");
+      if (step.errorCode) {
+        return `${step.errorCode}${step.errorMessage ? ` · ${step.errorMessage}` : ""}`;
+      }
+      if (step.stepType === "MODEL_CALL") {
+        const chosen = out.match(/chosen=([a-zA-Z0-9_.-]+)/);
+        const round = inp.match(/round=(\d+)/);
+        const rTag = round ? `Round ${round[1]} · ` : "";
+        if (chosen) return `${rTag}输出动作 ${chosen[1]}`;
+        return out || inp || "完成模型调用";
+      }
+      if (step.stepType === "TOOL_CALL") {
+        const ev = out.match(/evidence_count=(\d+)/);
+        const tool = step.toolName || "tool";
+        if (ev) return `${tool} 返回 ${ev[1]} 条证据`;
+        return `${tool}${out ? ` · ${out}` : ""}`;
+      }
+      if (step.stepType === "FINALIZE") {
+        const stars = out.match(/star_ids=\[(.*?)\]/);
+        if (stars && stars[1].trim()) {
+          const count = stars[1].split(",").filter((x) => x.trim()).length;
+          return `输出最终结果，关联 ${count} 条星屿记录`;
+        }
+        return "完成结果汇总";
+      }
+      return out || inp || "步骤已完成";
+    }
+
+    function renderDetailEmpty(title = "暂无可查看的任务", sub = "切换筛选条件或选择左侧任务查看详情。") {
+      state.lastDetailHash = "__EMPTY__" + title;
+      $("detailContent").innerHTML = `
+        <div class="state-box full">
+          <div class="state-title">${escapeHtml(title)}</div>
+          <div class="state-sub">${escapeHtml(sub)}</div>
+        </div>
+      `;
+    }
+
+    // ============================================================
+    // API 与状态同步
+    // ============================================================
+    async function apiFetch(url, options = {}) {
+      const resp = await fetch(url, options);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.message || data.code || `HTTP ${resp.status}`);
+      }
+      return data;
+    }
+
+    async function checkHealth() {
+      try {
+        await apiFetch("/api/health");
+        state.healthy = true;
+        $("healthDot").className = "health-dot ok";
+        $("healthText").textContent = "服务正常";
+      } catch {
+        state.healthy = false;
+        $("healthDot").className = "health-dot err";
+        $("healthText").textContent = "服务连接异常";
+      }
+    }
+
+    function updateScopeLabel() {
+      const parts = [];
+      if (state.statusFilter) parts.push(STATUS_CN[state.statusFilter] || state.statusFilter);
+      if (state.appIdFilter.trim()) parts.push(state.appIdFilter.trim());
+      $("scopeDesc").textContent = parts.length
+        ? `当前筛选：${parts.join(" · ")}`
+        : `统计口径：当前列表`;
+      $("kpiTotalSub").textContent = `分页上限 ${state.pageSize}`;
+    }
+
+    async function loadTasks(preserveSelection = true) {
+      const reqId = ++state.listReqSeq;
+      const params = new URLSearchParams({ page: "1", size: String(state.pageSize) });
+      if (state.statusFilter) params.set("status", state.statusFilter);
+      if (state.appIdFilter.trim()) params.set("appId", state.appIdFilter.trim());
+      updateScopeLabel();
+
+      try {
+        const res = await apiFetch(`/api/tasks?${params.toString()}`);
+        if (reqId !== state.listReqSeq) return;
+
+        state.tasks = res.data || [];
+        $("lastUpdated").textContent = `更新于 ${new Date().toLocaleTimeString()}`;
+        renderKpis();
+
+        if (state.tasks.length === 0) {
+          state.selectedTaskId = null;
+          state.detailReqSeq++;
+          renderTaskList(true);
+          renderDetailEmpty(
+            "暂无可查看的任务",
+            state.statusFilter || state.appIdFilter.trim()
+              ? "当前筛选条件下没有匹配记录。"
+              : "提交第一条任务后，这里会展示它的执行结果与轨迹。"
+          );
+          return;
+        }
+
+        const stillExists = state.selectedTaskId && state.tasks.some((t) => t.taskId === state.selectedTaskId);
+        if (preserveSelection && stillExists) {
+          renderTaskList(false);
+          await loadTaskDetail(state.selectedTaskId, true);
+        } else {
+          state.selectedTaskId = state.tasks[0].taskId;
+          state.lastDetailHash = "";
+          renderTaskList(true);
+          await loadTaskDetail(state.selectedTaskId, false);
+        }
+      } catch (err) {
+        if (reqId !== state.listReqSeq) return;
+        state.selectedTaskId = null;
+        state.detailReqSeq++;
+        state.lastListHash = "";
+        $("taskList").innerHTML = `
+          <div class="state-box">
+            ${svgConnError()}
+            <div class="state-title">无法连接 orbit-server</div>
+            <div class="state-sub">${escapeHtml(err.message)}</div>
+            <button type="button" id="retryListBtn" style="margin-top:4px;">重试连接</button>
+          </div>`;
+        if ($("retryListBtn")) {
+          $("retryListBtn").addEventListener("click", () => {
+            checkHealth();
+            loadTasks(false);
+          });
+        }
+        renderDetailEmpty("服务连接异常", "待后端服务恢复后将自动刷新详情。");
+      }
+    }
+
+    function renderKpis() {
+      const list = state.tasks;
+      const total = list.length;
+      const running = list.filter((t) => t.status === "RUNNING").length;
+      const pending = list.filter((t) => t.status === "PENDING").length;
+      const ok = list.filter((t) => t.status === "SUCCEEDED").length;
+      const failed = list.filter((t) => t.status === "FAILED").length;
+      const cancelled = list.filter((t) => t.status === "CANCELLED").length;
+      const tokens = list.reduce((acc, t) => acc + (Number(t.usedTokens) || 0), 0);
+
+      $("kpiTotal").textContent = total.toLocaleString();
+      $("kpiActive").textContent = (running + pending).toLocaleString();
+      $("kpiActiveSub").innerHTML = running > 0
+        ? `<span class="c-run">运行 ${running}</span> · 排队 ${pending}`
+        : `运行 ${running} · 排队 ${pending}`;
+
+      $("kpiSucceeded").textContent = ok.toLocaleString();
+      const rate = total > 0 ? Math.round((ok / total) * 100) : 0;
+      $("kpiSucceededSub").innerHTML = total > 0 ? `<span class="c-ok">${rate}%</span>` : "-";
+
+      $("kpiFailed").textContent = (failed + cancelled).toLocaleString();
+      $("kpiFailedSub").innerHTML = failed > 0
+        ? `<span class="c-err">失败 ${failed}</span> · 取消 ${cancelled}`
+        : `失败 ${failed} · 取消 ${cancelled}`;
+
+      $("kpiTokens").textContent = tokens.toLocaleString();
+    }
+
+    function renderTaskList(force = false) {
+      const hash = JSON.stringify({
+        sel: state.selectedTaskId,
+        f: state.statusFilter + "|" + state.appIdFilter,
+        items: state.tasks.map((t) => [t.taskId, t.status, t.usedSteps, t.usedTokens, t.totalLatencyMs]),
+      });
+      if (!force && hash === state.lastListHash) return;
+      state.lastListHash = hash;
+
+      const container = $("taskList");
+      const prevScroll = container.scrollTop;
+
+      if (!state.tasks.length) {
+        const hasFilter = Boolean(state.statusFilter || state.appIdFilter.trim());
+        container.innerHTML = hasFilter
+          ? `
+            <div class="state-box">
+              ${svgEmptyFilter()}
+              <div class="state-title">暂时没有符合条件的任务</div>
+              <div class="state-sub">试试其他状态，或清除当前筛选条件。</div>
+              <button type="button" id="clearFilterBtn" style="margin-top:4px;">清除筛选</button>
+            </div>`
+          : `
+            <div class="state-box">
+              ${svgEmptySystem()}
+              <div class="state-title">还没有任务记录</div>
+              <div class="state-sub">提交一个异步任务，观察它的运行轨迹。</div>
+              <button type="button" class="btn-primary" id="emptySubmitBtn" style="margin-top:4px;">提交任务</button>
+            </div>`;
+        if ($("clearFilterBtn")) {
+          $("clearFilterBtn").addEventListener("click", () => {
+            state.statusFilter = "";
+            state.appIdFilter = "";
+            $("appIdFilter").value = "";
+            $("statusTabs").querySelectorAll(".seg-tab").forEach((el) => {
+              el.classList.toggle("active", el.dataset.status === "");
+            });
+            loadTasks(false);
+          });
+        }
+        if ($("emptySubmitBtn")) {
+          $("emptySubmitBtn").addEventListener("click", () => $("openSubmitBtn").click());
+        }
+        return;
+      }
+
+      container.innerHTML = state.tasks
+        .map((t) => {
+          const selected = t.taskId === state.selectedTaskId ? "selected" : "";
+          const cnStatus = STATUS_CN[t.status] || t.status;
+          const displayName = getTaskDisplayName(t.taskType);
+          const realSummary = getRealTaskSummary(t);
+          let line2 = "";
+          if (realSummary) {
+            line2 = `<div class="task-line2" title="${escapeHtml(realSummary)}">${escapeHtml(realSummary)}</div>`;
+          } else if (!hasMappedDisplayName(t.taskType) && t.appId) {
+            line2 = `<div class="task-line2 muted-mono">${escapeHtml(t.appId)}</div>`;
+          }
+
+          return `
+            <div class="task-row ${selected}" data-id="${escapeHtml(t.taskId)}">
+              <div class="task-line1">
+                <span class="task-name" title="${escapeHtml(t.taskType)}">${escapeHtml(displayName)}</span>
+                <span class="badge badge-${escapeHtml(t.status)}" title="${escapeHtml(t.status)}">
+                  <span class="bdot"></span>${escapeHtml(cnStatus)}
+                </span>
+              </div>
+              ${line2}
+              <div class="task-line3">
+                <span class="task-line3-left">
+                  <span class="id-copy-btn" data-copy-id="${escapeHtml(t.taskId)}" title="点击复制任务 ID：${escapeHtml(t.taskId)}">${escapeHtml(shortId(t.taskId))}</span>
+                  <span>·</span>
+                  <span>${fmtShortDate(t.createdAt)}</span>
+                </span>
+                <span>${t.usedSteps ?? 0}步 · ${fmtMs(t.totalLatencyMs)} · ${(t.usedTokens ?? 0).toLocaleString()} tok</span>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      container.scrollTop = prevScroll;
+
+      container.querySelectorAll(".task-row").forEach((el) => {
+        el.addEventListener("click", () => selectTask(el.dataset.id));
+      });
+      container.querySelectorAll(".id-copy-btn").forEach((el) => {
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          copyText(el.dataset.copyId, "已复制任务 ID");
+        });
+      });
+    }
+
+    async function selectTask(taskId) {
+      const changed = state.selectedTaskId !== taskId;
+      state.selectedTaskId = taskId;
+      state.lastDetailHash = "";
+      renderTaskList(true);
+      await loadTaskDetail(taskId, !changed);
+    }
+
+    async function loadTaskDetail(taskId, silent = false) {
+      const reqId = ++state.detailReqSeq;
+      if (!silent) {
+        $("detailContent").innerHTML = `<div class="state-box full"><div class="state-sub">正在读取任务详情...</div></div>`;
+      }
+      try {
+        const [taskRes, stepsRes, attemptsRes] = await Promise.all([
+          apiFetch(`/api/tasks/${taskId}`),
+          apiFetch(`/api/tasks/${taskId}/steps`),
+          apiFetch(`/api/tasks/${taskId}/attempts`),
+        ]);
+        if (reqId !== state.detailReqSeq || taskId !== state.selectedTaskId) return;
+        renderDetail(taskRes.data, stepsRes.data || [], attemptsRes.data || []);
+      } catch (err) {
+        if (reqId !== state.detailReqSeq || taskId !== state.selectedTaskId) return;
+        renderDetailEmpty("加载任务详情失败", err.message);
+      }
+    }
+
+    function renderDetail(task, steps, attempts) {
+      const detailHash = JSON.stringify({
+        tab: state.activeTab,
+        dirExp: state.expandedDirections.has(task.taskId),
+        t: [task.taskId, task.status, task.version, task.usedSteps, task.usedTokens, task.finishedAt, task.errorCode],
+        s: steps.map((s) => [s.stepIndex, s.status, s.latencyMs, s.promptTokens, s.completionTokens]),
+        a: attempts.map((a) => [a.attemptNo, a.status, a.finishedAt]),
+      });
+      if (detailHash === state.lastDetailHash) return;
+      state.lastDetailHash = detailHash;
+
+      if (!state.initializedTasks.has(task.taskId)) {
+        state.initializedTasks.add(task.taskId);
+        steps.forEach((s) => {
+          if (s.status === "RUNNING" || s.status === "FAILED" || s.stepType === "STOP") {
+            state.expandedSteps.add(`${task.taskId}:${s.stepIndex}`);
+          }
+        });
+      }
+
+      const prevScroll = $("detailContent").scrollTop;
+      const canCancel = task.status === "PENDING" || task.status === "RUNNING";
+      const cnStatus = STATUS_CN[task.status] || task.status;
+      const displayName = getTaskDisplayName(task.taskType);
+
+      const stepPct = task.maxSteps ? Math.min(100, Math.round(((task.usedSteps || 0) / task.maxSteps) * 100)) : 0;
+      const tokenPct = task.maxTokens ? Math.min(100, Math.round(((task.usedTokens || 0) / task.maxTokens) * 100)) : 0;
+      const stepBarCls = stepPct >= 100 ? "full" : stepPct >= 85 ? "warn" : "steps";
+      const tokenBarCls = tokenPct >= 100 ? "full" : tokenPct >= 85 ? "warn" : "tokens";
+
+      const errorHtml = task.errorCode
+        ? `
+          <div class="error-box">
+            <svg width="16" height="16" style="flex-shrink:0;margin-top:2px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+            <div>
+              <div class="error-box-title">执行失败 · ${escapeHtml(task.errorCode)}</div>
+              <div class="error-box-msg">${escapeHtml(task.errorMessage || "任务未能正常完成，请查看下方已展开的异常步骤。")}</div>
+            </div>
+          </div>`
+        : "";
+
+      const direction = task.resultPayload?.final?.direction;
+      const starIds = task.resultPayload?.final?.star_ids || [];
+      const isLongDir = typeof direction === "string" && direction.length > 220;
+      const isDirExpanded = state.expandedDirections.has(task.taskId);
+
+      const directionHtml = direction
+        ? `
+          <div class="result-box">
+            <div class="result-head">
+              <div class="result-label">
+                <span class="star">✦</span>
+                <span>探索结果</span>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                ${starIds.map((id) => `<span class="star-tag">${escapeHtml(id)}</span>`).join("")}
+              </div>
+            </div>
+            <div class="result-text ${isLongDir && !isDirExpanded ? "clamped" : ""}">${escapeHtml(direction)}</div>
+            <div class="result-foot">
+              <div>
+                ${isLongDir ? `<button type="button" class="text-link-btn" id="toggleDirBtn">${isDirExpanded ? "收起全文" : "展开全文"}</button>` : ""}
+              </div>
+              <button type="button" class="text-link-btn" id="copyDirectionBtn">复制结果</button>
+            </div>
+          </div>`
+        : "";
+
+      $("detailContent").innerHTML = `
+        <div class="detail-body">
+          <!-- 1. 任务身份与操作 -->
+          <div class="detail-header">
+            <div>
+              <div class="detail-title-row">
+                <h1 class="detail-title">${escapeHtml(displayName)}</h1>
+                <span class="badge badge-${escapeHtml(task.status)}" title="${escapeHtml(task.status)}">
+                  <span class="bdot"></span>${escapeHtml(cnStatus)}
+                </span>
+              </div>
+              <div class="detail-meta-line">
+                <code>${escapeHtml(task.taskType)}</code>
+                <code>${escapeHtml(task.appId)}</code>
+                <span>创建 ${fmtFullDate(task.createdAt)}</span>
+                <span>·</span>
+                <span>耗时 ${fmtMs(task.totalLatencyMs)}</span>
+              </div>
+            </div>
+            <div class="detail-actions">
+              <button type="button" class="btn-ghost" id="copyTaskIdBtn">复制 ID</button>
+              <button type="button" class="btn-ghost" id="jumpJsonBtn">原始 JSON</button>
+              ${canCancel ? `<button type="button" class="btn-danger" id="cancelTaskBtn">取消任务</button>` : ""}
+            </div>
+          </div>
+
+          <!-- 2. 执行结果 / 失败诊断 -->
+          ${errorHtml}
+          ${directionHtml}
+
+          <!-- 3. 步数与 Token 预算 -->
+          <div class="budget-grid">
+            <div class="budget-col">
+              <div class="budget-head">
+                <span>步数预算</span>
+                <span class="budget-num">${task.usedSteps ?? 0} <span>/ ${task.maxSteps ?? "-"}</span></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill ${stepBarCls}" style="width:${stepPct}%"></div></div>
+            </div>
+            <div class="budget-col">
+              <div class="budget-head">
+                <span>Token 预算</span>
+                <span class="budget-num">${(task.usedTokens ?? 0).toLocaleString()} <span>/ ${(task.maxTokens ?? 0).toLocaleString()}</span></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill ${tokenBarCls}" style="width:${tokenPct}%"></div></div>
+            </div>
+          </div>
+
+          <!-- 4. 可折叠运行参数 -->
+          <details class="tech-details" id="techDetails" ${state.metaOpen ? "open" : ""}>
+            <summary class="tech-summary">
+              <span>运行参数（Worker · 轮次 · 重试 · 超时 · Version）</span>
+              <svg class="tech-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="tech-grid">
+              <div class="tech-kv"><span class="tech-k">执行 Worker</span><span class="tech-v" title="${escapeHtml(task.workerId || "-")}">${escapeHtml(task.workerId || "-")}</span></div>
+              <div class="tech-kv"><span class="tech-k">执行轮次</span><span class="tech-v">Attempt #${task.attemptNo ?? 0}</span></div>
+              <div class="tech-kv"><span class="tech-k">重试次数</span><span class="tech-v">${task.retryCount ?? 0} / ${task.maxRetries ?? 0}</span></div>
+              <div class="tech-kv"><span class="tech-k">超时截止</span><span class="tech-v">${fmtTimeOnly(task.taskDeadlineAt)}</span></div>
+              <div class="tech-kv"><span class="tech-k">乐观锁版本</span><span class="tech-v">version ${task.version ?? "-"}</span></div>
+              <div class="tech-kv"><span class="tech-k">完整任务 ID</span><span class="tech-v" title="${escapeHtml(task.taskId)}">${escapeHtml(task.taskId)}</span></div>
+            </div>
+          </details>
+
+          <!-- 5. 轨迹 / 轮次 / JSON 标签页 -->
+          <div class="detail-tabs">
+            <button type="button" class="dtab-btn ${state.activeTab === "steps" ? "active" : ""}" data-tab="steps">执行轨迹 (${steps.length})</button>
+            <button type="button" class="dtab-btn ${state.activeTab === "attempts" ? "active" : ""}" data-tab="attempts">执行轮次 (${attempts.length})</button>
+            <button type="button" class="dtab-btn ${state.activeTab === "payload" ? "active" : ""}" data-tab="payload">原始 JSON</button>
+          </div>
+
+          <div id="tabBody"></div>
+        </div>
+      `;
+
+      $("copyTaskIdBtn").addEventListener("click", () => copyText(task.taskId, "已复制完整任务 ID"));
+      $("jumpJsonBtn").addEventListener("click", () => {
+        state.activeTab = "payload";
+        state.lastDetailHash = "";
+        renderDetail(task, steps, attempts);
+      });
+      if ($("copyDirectionBtn")) {
+        $("copyDirectionBtn").addEventListener("click", () => copyText(direction, "已复制完整探索结果"));
+      }
+      if ($("toggleDirBtn")) {
+        $("toggleDirBtn").addEventListener("click", () => {
+          if (state.expandedDirections.has(task.taskId)) {
+            state.expandedDirections.delete(task.taskId);
+          } else {
+            state.expandedDirections.add(task.taskId);
+          }
+          state.lastDetailHash = "";
+          renderDetail(task, steps, attempts);
+        });
+      }
+      if (canCancel && $("cancelTaskBtn")) {
+        $("cancelTaskBtn").addEventListener("click", async () => {
+          if (!confirm(`确认向任务 ${task.taskId} 发送协作式取消指令？`)) return;
+          try {
+            await apiFetch(`/api/tasks/${task.taskId}/cancel`, { method: "POST" });
+            showToast("已发送取消指令");
+            await loadTasks(true);
+          } catch (e) {
+            showToast(`取消失败：${e.message}`);
+          }
+        });
+      }
+      $("techDetails").addEventListener("toggle", (e) => {
+        state.metaOpen = e.target.open;
+      });
+      $("detailContent").querySelectorAll(".dtab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.activeTab = btn.dataset.tab;
+          state.lastDetailHash = "";
+          renderDetail(task, steps, attempts);
+        });
+      });
+
+      const tabBody = $("tabBody");
+      if (state.activeTab === "steps") {
+        if (!steps.length) {
+          tabBody.innerHTML = `<div class="state-box" style="min-height:140px;"><div class="state-sub">尚无步骤上报记录。</div></div>`;
+        } else {
+          tabBody.innerHTML = `
+            <div class="trace-list">
+              ${steps
+                .map((s) => {
+                  const meta = getStepMeta(s);
+                  const summary = buildStepSummary(s);
+                  const stepKey = `${task.taskId}:${s.stepIndex}`;
+                  const isOpen = state.expandedSteps.has(stepKey);
+                  const totalTok = (s.promptTokens || 0) + (s.completionTokens || 0);
+                  const idxStr = String(s.stepIndex).padStart(2, "0");
+                  return `
+                    <div class="trace-item ${isOpen ? "open" : ""}" data-step-key="${escapeHtml(stepKey)}">
+                      <div class="trace-node ${meta.cls}" title="${escapeHtml(s.stepType)}">${meta.icon}</div>
+                      <div class="trace-content">
+                        <div class="trace-row">
+                          <div class="trace-left">
+                            <span class="trace-idx">${idxStr}</span>
+                            <span class="trace-name">${escapeHtml(meta.title)}</span>
+                            <span class="trace-summary" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span>
+                          </div>
+                          <div class="trace-right">
+                            ${totalTok > 0 ? `<span class="trace-tok">${totalTok.toLocaleString()} tok</span>` : ""}
+                            <span>${fmtMs(s.latencyMs)}</span>
+                            <svg class="trace-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+                          </div>
+                        </div>
+                        <div class="trace-detail">
+                          ${s.inputSummary ? `<div class="trace-kv"><strong>输入</strong>${escapeHtml(s.inputSummary)}</div>` : ""}
+                          ${s.outputSummary ? `<div class="trace-kv"><strong>输出</strong>${escapeHtml(s.outputSummary)}</div>` : ""}
+                          ${s.errorCode ? `<div class="trace-kv" style="color:var(--err);"><strong>异常</strong>${escapeHtml(s.errorCode)} ${escapeHtml(s.errorMessage || "")}</div>` : ""}
+                          <div class="trace-meta-bar">
+                            <span>type=${escapeHtml(s.stepType)}</span>
+                            ${s.toolName ? `<span>tool=${escapeHtml(s.toolName)}</span>` : ""}
+                            <span>status=${escapeHtml(s.status)}</span>
+                            <span>attempt=#${s.attemptNo}</span>
+                            <span>tokens=${s.promptTokens || 0}+${s.completionTokens || 0}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `;
+
+          tabBody.querySelectorAll(".trace-row").forEach((row) => {
+            row.addEventListener("click", () => {
+              const item = row.closest(".trace-item");
+              const key = item.dataset.stepKey;
+              if (item.classList.toggle("open")) {
+                state.expandedSteps.add(key);
+              } else {
+                state.expandedSteps.delete(key);
+              }
+            });
+          });
+        }
+      } else if (state.activeTab === "attempts") {
+        if (!attempts.length) {
+          tabBody.innerHTML = `<div class="state-box" style="min-height:140px;"><div class="state-sub">暂无轮次记录（任务尚未被 Worker 认领）。</div></div>`;
+        } else {
+          tabBody.innerHTML = `
+            <table>
+              <thead>
+                <tr>
+                  <th>轮次</th>
+                  <th>Worker ID</th>
+                  <th>状态</th>
+                  <th>结束原因</th>
+                  <th>开始时间</th>
+                  <th>结束时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${attempts
+                  .map(
+                    (a) => `
+                  <tr>
+                    <td class="mono">#${a.attemptNo}</td>
+                    <td class="mono">${escapeHtml(a.workerId || "-")}</td>
+                    <td><span class="badge badge-${escapeHtml(a.status)}" title="${escapeHtml(a.status)}"><span class="bdot"></span>${escapeHtml(STATUS_CN[a.status] || a.status)}</span></td>
+                    <td class="mono">${escapeHtml(a.endReason || a.errorCode || "-")}</td>
+                    <td class="mono">${fmtShortDate(a.startedAt)}</td>
+                    <td class="mono">${fmtShortDate(a.finishedAt)}</td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          `;
+        }
+      } else {
+        tabBody.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div>
+              <div style="font-size:12px;font-weight:600;margin-bottom:5px;color:var(--ink-secondary);">inputPayload</div>
+              <pre>${escapeHtml(JSON.stringify(task.inputPayload, null, 2))}</pre>
+            </div>
+            <div>
+              <div style="font-size:12px;font-weight:600;margin-bottom:5px;color:var(--ink-secondary);">resultPayload</div>
+              <pre>${escapeHtml(JSON.stringify(task.resultPayload, null, 2))}</pre>
+            </div>
+          </div>
+        `;
+      }
+
+      $("detailContent").scrollTop = prevScroll;
+    }
+
+    // ============================================================
+    // 提交任务弹窗与事件绑定
+    // ============================================================
+    function genIdemKey() {
+      return `console-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function applyPreset(name) {
+      if (name === "wonder") {
+        $("fAppId").value = "wonder-orbit-v02";
+        $("fTaskType").value = "interest_explore";
+        $("fPayload").value = JSON.stringify({ goal: "周末下午有40分钟，想找一个低消耗的兴趣切入点" }, null, 2);
+      } else if (name === "wonder_live") {
+        $("fAppId").value = "wonder-orbit-v02";
+        $("fTaskType").value = "interest_explore_live";
+        $("fPayload").value = JSON.stringify({ goal: "周末下午有40分钟，想找一个低消耗的兴趣切入点" }, null, 2);
+      } else {
+        $("fAppId").value = "orbit-console";
+        $("fTaskType").value = "mock_demo";
+        $("fPayload").value = JSON.stringify({ prompt: "hello orbit-core" }, null, 2);
+      }
+      $("fIdemKey").value = genIdemKey();
+    }
+
+    function setupEvents() {
+      $("statusTabs").querySelectorAll(".seg-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          $("statusTabs").querySelectorAll(".seg-tab").forEach((p) => p.classList.remove("active"));
+          tab.classList.add("active");
+          state.statusFilter = tab.dataset.status;
+          loadTasks(true);
+        });
+      });
+
+      $("appIdFilter").addEventListener("change", () => {
+        state.appIdFilter = $("appIdFilter").value;
+        loadTasks(true);
+      });
+      $("pageSizeSelect").addEventListener("change", () => {
+        state.pageSize = Number($("pageSizeSelect").value);
+        loadTasks(true);
+      });
+      $("refreshBtn").addEventListener("click", () => {
+        const btn = $("refreshBtn");
+        btn.classList.remove("spinning");
+        void btn.offsetWidth;
+        btn.classList.add("spinning");
+        checkHealth();
+        loadTasks(true);
+      });
+      $("autoRefresh").addEventListener("change", () => resetTimer());
+
+      $("openSubmitBtn").addEventListener("click", () => {
+        applyPreset($("presetSelect").value);
+        $("submitModal").classList.add("open");
+      });
+      $("closeModalBtn").addEventListener("click", () => $("submitModal").classList.remove("open"));
+      $("cancelModalBtn").addEventListener("click", () => $("submitModal").classList.remove("open"));
+      $("submitModal").addEventListener("click", (e) => {
+        if (e.target === $("submitModal")) $("submitModal").classList.remove("open");
+      });
+      $("presetSelect").addEventListener("change", (e) => applyPreset(e.target.value));
+      $("regenKeyBtn").addEventListener("click", () => { $("fIdemKey").value = genIdemKey(); });
+
+      $("confirmSubmitBtn").addEventListener("click", async () => {
+        let parsedPayload;
+        try {
+          parsedPayload = JSON.parse($("fPayload").value || "{}");
+        } catch {
+          showToast("inputPayload 不是合法 JSON");
+          return;
+        }
+        try {
+          const res = await apiFetch("/api/tasks", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Idempotency-Key": $("fIdemKey").value.trim() || genIdemKey(),
+            },
+            body: JSON.stringify({
+              appId: $("fAppId").value.trim(),
+              taskType: $("fTaskType").value.trim(),
+              inputPayload: parsedPayload,
+              maxSteps: Number($("fMaxSteps").value),
+              maxTokens: Number($("fMaxTokens").value),
+              maxRetries: Number($("fMaxRetries").value),
+              timeoutSeconds: Number($("fTimeout").value),
+            }),
+          });
+          $("submitModal").classList.remove("open");
+          showToast(`已提交任务：${shortId(res.data.taskId)}`);
+          state.selectedTaskId = res.data.taskId;
+          state.lastDetailHash = "";
+          await loadTasks(true);
+        } catch (err) {
+          showToast(`提交失败：${err.message}`);
+        }
+      });
+    }
+
+    function resetTimer() {
+      if (state.timer) clearInterval(state.timer);
+      if ($("autoRefresh").checked) {
+        state.timer = setInterval(() => {
+          checkHealth();
+          loadTasks(true);
+        }, 3000);
+      }
+    }
+
+    setupEvents();
+    checkHealth();
+    loadTasks(false);
+    resetTimer();
+  </script>
+</body>
+</html>
