@@ -1,14 +1,16 @@
 # 星枢 · OrbitCore
 
-面向 AI Agent 的轻量级异步任务运行与调度底座（Java 17 + Spring Boot 3.3.5 + MyBatis + MySQL 8.0 + Flyway + Python / LangGraph Worker）。
+面向 AI Agent 的轻量级异步任务运行与调度底座（Java 17 + Spring Boot 3.3.5 + MyBatis + MySQL 8.0 + Flyway + Redis + Lua + Python / LangGraph Worker）。
 
-它是个人作品系列（**星屿 WonderOrbit** / **星轨 Starry List** / **星枢 OrbitCore**）的后端基础设施层，目标是把长耗时 Agent 任务所需的**幂等提交、并发防重领单、租约心跳、步骤防重记账、预算熔断、协作式取消、故障自愈与运行期可观测性**从具体业务中抽离出来。
+它是个人作品系列（**星屿 WonderOrbit** / **星轨 Starry List** / **星枢 OrbitCore**）的后端基础设施层，目标是把长耗时 Agent 任务所需的**多租户入口限流、幂等提交、并发防重领单、租约心跳、步骤防重记账、预算熔断、协作式取消、故障自愈与运行期可观测性**从具体业务中抽离出来。
 
-## 架构与核心执行链路（V0.1 → V0.3）
+## 架构与核心执行链路（V0.1 → V0.4）
 
 ```mermaid
 flowchart TD
-    Client["调用方 / 上层应用 / V0.3 控制台"] -->|"POST /api/tasks (Idempotency-Key)"| Submit["幂等提交与请求指纹校验"]
+    Client["调用方 / 上层应用 / V0.3 控制台"] -->|"POST /api/tasks (Idempotency-Key)"| RateLimit["V0.4 入口限流\nRedis Hash + Lua 令牌桶 (按 appId 隔离)\n500ms 超时 Fail-Open 降级"]
+    RateLimit -->|"超限返回 429 + Retry-After"| Reject["RATE_LIMITED"]
+    RateLimit -->|"放行 (X-RateLimit-Remaining)"| Submit["幂等提交与请求指纹校验"]
     Submit -->|"唯一索引 + request_hash"| DB[("MySQL 8.0 三表模型\nagent_task / agent_task_attempt / agent_task_step")]
 
     Worker["Python Worker\n(orbit-worker-wonder\n零侵入封装 WonderOrbit LangGraph)"] -->|"POST /internal/workers/claim"| Claim["并发领单\nFOR UPDATE SKIP LOCKED\n签发 Attempt + 租约"]
@@ -42,13 +44,14 @@ flowchart TD
 
 | 模块 | 解决的工程问题 | 落地机制 |
 | :--- | :--- | :--- |
+| **入口限流与降级（V0.4）** | 单业务方突发提交打爆下游 LLM 预算与数据库，或限流组件故障拖垮主链路 | 基于 Redis Hash + Lua（`token_bucket.lua`）实现按 `appId` 隔离的分布式令牌桶，使用 Redis 服务端 `TIME` 避免多节点时钟漂移，自动刷新动态 `PEXPIRE` 治理冷 Key；超限返回 `429` 与 `X-RateLimit-*`/`Retry-After` 头，Redis 异常时 500ms 快速 Fail-Open 降级放行（附加 `X-RateLimit-Degraded: true`） |
 | **幂等提交** | 客户端超时重试导致重复创建任务 | `Idempotency-Key`（`utf8mb4_bin` 区分大小写）唯一索引 + `request_hash` 比对；同 Key 同载荷返回原任务，同 Key 异载荷返回 `409 Conflict` |
 | **并发领单** | 多 Worker 并发拉取任务导致重复执行或行锁阻塞 | MySQL 8 `FOR UPDATE SKIP LOCKED` 无阻塞跳过已锁行，配合联合索引 `idx_claim (status, task_type, id)`，同时写入 `agent_task_attempt` 轮次表并递增 `version` |
 | **运行期控制面** | 长时间运行失联、步骤重复上报、Token/步数失控 | 以数据库时间为准续租并递增 `version`；步骤上报先插 `(attempt_id, step_no)` 唯一键防重再对主表记账；达到 `maxSteps` 硬拦截，超过 `maxTokens` 下发 `STOP_BUDGET_EXCEEDED` |
 | **协作式取消** | 运行中任务无法安全中止 | `POST /cancel` 幂等置位取消标记，Worker 后台心跳线程或节点前置检查收到 `ABORT` 后立即中断图执行，旧完成回调返回 `409` |
 | **故障自愈与防脑裂** | Worker 强杀/失联、假活（心跳正常但业务卡死）、旧节点复活乱写 | `LeaseSweeper` 定时巡检 + 独立 Bean `TaskRecoveryService` 逐条 `@Transactional` 回收（避免同类自调用代理失效）；`task_deadline_at` 总超时兜底假活；新 Worker 接管后 `lease_owner` 与 `version` 变更，旧 Worker 迟到请求一律 `ABORT` / `409` |
 | **真实 Agent 零侵入接入（V0.2）** | 不改动业务 Agent 仓库即可接入外部运行底座 | `orbit-worker-wonder/` 继承星屿 `AutonomousExplorer` 并覆写 `node()` 包装器，在隔离 SQLite 库上只读执行，逐节点上报真实模型/工具轨迹与增量 Token，并实时响应 `STOP_BUDGET_EXCEEDED` / `ABORT` |
-| **可观测控制台与容器化（V0.3）** | 降低演示、排障与本地一键部署门槛 | 原生 HTML/CSS/JS 零依赖控制台托管于 `orbit-server` 静态资源目录，配合 `Dockerfile` 与 `docker-compose.yml` 支持 MySQL 8 + `orbit-server` 一键拉起 |
+| **可观测控制台与容器化（V0.3）** | 降低演示、排障与本地一键部署门槛 | 原生 HTML/CSS/JS 零依赖控制台托管于 `orbit-server` 静态资源目录，配合 `Dockerfile` 与 `docker-compose.yml` 支持 MySQL 8 + Redis 7 + `orbit-server` 一键拉起 |
 
 ## MySQL 8.0 `EXPLAIN` 索引实测对比
 
@@ -65,9 +68,9 @@ flowchart TD
 
 工程取舍：高频轮询场景下，推荐每个 Worker 聚焦单一 `task_type`（或按类型拆分拉取），稳定命中 `idx_claim` 避免排序开销。完整 `EXPLAIN` 命令见 `docs/FAULT_EXPERIMENTS.md`。
 
-## V0.1 → V0.3 实验验证与可复现证据
+## V0.1 → V0.4 实验验证与可复现证据
 
-所有核心机制均已编写自动化验证脚本，并在本地环境（Windows 11 + JDK 17.0.6 + Maven 3.9.3 + MySQL 8.0.32 + Python 3.12 / LangGraph）完成实测通过。
+所有核心机制均已编写自动化验证脚本，并在本地环境（Windows 11 + JDK 17.0.6 + Maven 3.9.3 + MySQL 8.0.32 + Redis 8.12.2 + Python 3.12 / LangGraph）完成实测通过。
 
 | 版本与阶段 | 验证方式 / 脚本 | 覆盖的核心场景与关键实测数据 | 本地实测 |
 | :--- | :--- | :--- | :--- |
@@ -78,6 +81,7 @@ flowchart TD
 | **V0.2 Mock 联调** | `scripts/verify_v02_wonder.py` | 零侵入接入星屿真实 LangGraph：6 步完整闭环、`maxSteps=3` 图中途硬熔断、Step 1 后 `/cancel` 协作式打断 | **3/3 PASS** |
 | **V0.2 Live 联调** | `orbit-worker-wonder/worker.py --mode live` | 真实 Qwen 4 步探索（`MODEL_CALL` → `search_stars` → `MODEL_CALL` → `FINALIZE`），总耗时 `9.25s`，真实增量 Token `2392 + 3380 = 5772` 与 `usage_metadata` 精确一致；并实测验证了 30s LLM 超时阻塞期间后台心跳持续续租（`version=36`）不误回收 | **PASS** |
 | **V0.3 控制台联调** | `http://127.0.0.1:8080/` | 真实 MySQL 50 条任务列表、状态筛选、星屿 Live 探索结果、双预算条、运行参数与 4 步执行轨迹完整渲染与展开校验 | **PASS** |
+| **V0.4 限流与降级** | `scripts/verify_v04_ratelimit.py` | 30 并发突发（`capacity=10, refill=2.0/s`）精准放行 `10` / 限流 `20`（`0` 超发，P50 `443.4ms`，P95 `480.4ms`），跨 `appId` 隔离、`0.85s` 补充恢复；断连本地 Redis 实测自动 Fail-Open 降级返回 `HTTP 200` + `X-RateLimit-Degraded: true` | **3/3 + 降级 PASS** |
 
 ### V0.2 真实 Qwen Live 联调步骤轨迹（`tsk_0865ff3bad9e4d69ae94c3d4c8b58ef3`）
 
@@ -90,18 +94,23 @@ flowchart TD
 
 完整控制台原始日志、`EXPLAIN` 命令、G1GC 日志与 V0.2 排障记录请查看 `docs/FAULT_EXPERIMENTS.md`。
 
-## 本地快速启动与复现（Windows 11 / MySQL 8 / Docker Compose）
+## 本地快速启动与复现（Windows 11 / MySQL 8 / Redis / Docker Compose）
 
 ### 方式一：本地 Maven 启动（推荐开发调试）
 
-1. 启动 `orbit-server`（在 `orbit-server` 目录下，推荐显式附带 G1GC 与堆上限参数）：
+1. 启动本地 MySQL 8 与 Redis（`127.0.0.1:6379`，未启动 Redis 时限流模块会自动 Fail-Open 降级放行），随后在 `orbit-server` 目录启动服务端：
    ```powershell
    cd orbit-server
    mvn spring-boot:run "-Dspring-boot.run.jvmArguments=-Xms256m -Xmx256m -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -Xlog:gc*:file=gc.log:time,uptime,level,tags"
    ```
    启动后浏览器访问 `http://127.0.0.1:8080/` 即可打开星枢 Runtime Console。
 
-2. 运行 V0.1 自动化验收与高并发压测：
+2. 运行 V0.4 Redis + Lua 令牌桶限流自动化验证：
+   ```powershell
+   python scripts/verify_v04_ratelimit.py
+   ```
+
+3. 运行 V0.1 自动化验收与高并发压测（运行 500 单并发吞吐压测时可通过环境变量临时关闭入口限流 `ORBIT_RATE_LIMIT_ENABLED=false`）：
    ```powershell
    python scripts/verify_stage1.py
    python scripts/verify_stage2.py
@@ -109,7 +118,7 @@ flowchart TD
    python scripts/bench_concurrent_claim.py --tasks 500 --workers 50
    ```
 
-3. 运行 V0.2 星屿（WonderOrbit）零侵入 LangGraph 联调（复用星屿 `.venv`，默认 Mock 零费用）：
+4. 运行 V0.2 星屿（WonderOrbit）零侵入 LangGraph 联调（复用星屿 `.venv`，默认 Mock 零费用）：
    ```powershell
    D:\Projects\wonder-orbit\.venv\Scripts\python.exe scripts\verify_v02_wonder.py --wonder-root D:\Projects\wonder-orbit
    ```
@@ -129,4 +138,4 @@ docker compose up --build -d
 ## 当前边界与后续演进
 
 - **当前明确边界**：采用事后步骤记账与 `STOP_BUDGET_EXCEEDED` 预算拦截（暂未引入事前 Token 预留接口）；故障重试为任务级重入并跨轮次共享步数/Token 预算（暂未实现 LangGraph Checkpointer 单个 Step 内部的断点续跑）；V0.2 适配层坚持只读隔离库策略，不向星屿个人数据库执行正式写入。
-- **后续方向**：探索按 `stepIndex` 幂等恢复的细粒度断点续跑、SSE/WebSocket 实时流式步骤推送与多租户限流隔离。
+- **后续方向**：探索按 `stepIndex` 幂等恢复的细粒度断点续跑与 SSE/WebSocket 实时流式步骤推送。

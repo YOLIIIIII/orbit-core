@@ -9,6 +9,14 @@ spring:
     username: ${ORBIT_DB_USERNAME:root}
     password: ${ORBIT_DB_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${ORBIT_REDIS_HOST:127.0.0.1}
+      port: ${ORBIT_REDIS_PORT:6379}
+      password: ${ORBIT_REDIS_PASSWORD:}
+      # 短超时配置：Redis 异常时快速触发 Fail-Open 降级，避免长时间阻塞 Tomcat 工作线程
+      timeout: ${ORBIT_REDIS_TIMEOUT:500ms}
+      connect-timeout: ${ORBIT_REDIS_CONNECT_TIMEOUT:500ms}
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -25,6 +33,17 @@ orbit:
     enabled: ${ORBIT_SWEEPER_ENABLED:true}
     fixed-delay-ms: ${ORBIT_SWEEPER_FIXED_DELAY_MS:2000}
     batch-size: ${ORBIT_SWEEPER_BATCH_SIZE:50}
+  rate-limit:
+    # 是否开启任务提交入口的 Redis + Lua 令牌桶限流（压测任务领取吞吐时可临时设为 false）
+    enabled: ${ORBIT_RATE_LIMIT_ENABLED:true}
+    # Redis Key 前缀，最终 Key 为 orbit:rl:submit:{appId}
+    key-prefix: ${ORBIT_RATE_LIMIT_KEY_PREFIX:orbit:rl:submit:}
+    # 令牌桶容量：单个 appId 允许的瞬时突发提交次数
+    capacity: ${ORBIT_RATE_LIMIT_CAPACITY:10}
+    # 令牌补充速率：每秒补充的令牌数（2.0 表示每 500ms 恢复 1 次提交额度）
+    refill-tokens-per-second: ${ORBIT_RATE_LIMIT_REFILL_RATE:2.0}
+    # 高可用降级策略：true = Redis 故障/超时时放行（Fail-Open），false = 拒绝（Fail-Closed）
+    fail-open: ${ORBIT_RATE_LIMIT_FAIL_OPEN:true}
 
 logging:
   level:

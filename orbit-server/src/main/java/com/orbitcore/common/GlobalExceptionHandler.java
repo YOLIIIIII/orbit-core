@@ -1,5 +1,8 @@
 package com.orbitcore.common;
 
+import com.orbitcore.ratelimit.RateLimitDecision;
+import com.orbitcore.ratelimit.RateLimitExceededException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -13,6 +16,25 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(RateLimitExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRateLimitExceeded(RateLimitExceededException ex) {
+        RateLimitDecision decision = ex.getDecision();
+        long retryAfterSec = Math.max(1L, (long) Math.ceil(decision.retryAfterMs() / 1000.0));
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-RateLimit-Limit", String.valueOf(decision.limit()));
+        headers.set("X-RateLimit-Remaining", "0");
+        headers.set("Retry-After", String.valueOf(retryAfterSec));
+        headers.set("X-RateLimit-Retry-After-Ms", String.valueOf(decision.retryAfterMs()));
+        if (decision.degraded()) {
+            headers.set("X-RateLimit-Degraded", "true");
+        }
+
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .headers(headers)
+                .body(ApiResponse.error("RATE_LIMITED", ex.getMessage()));
+    }
 
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ApiResponse<Void>> handleBizException(BizException ex) {

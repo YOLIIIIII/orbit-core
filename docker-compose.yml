@@ -1,4 +1,4 @@
-# 一键启动 MySQL 8.0 + 星枢 OrbitCore 服务端与内置可视化控制台
+# 一键启动 MySQL 8.0 + Redis 7 + 星枢 OrbitCore 服务端与内置可视化控制台
 # 启动后直接访问：http://127.0.0.1:8080/
 
 services:
@@ -23,6 +23,18 @@ services:
       timeout: 3s
       retries: 20
 
+  redis:
+    image: redis:7-alpine
+    container_name: orbit-redis
+    restart: unless-stopped
+    ports:
+      - "${ORBIT_REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
   orbit-server:
     build:
       context: ./orbit-server
@@ -32,12 +44,19 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "${ORBIT_SERVER_PORT:-8080}:8080"
     environment:
       ORBIT_DB_URL: jdbc:mysql://mysql:3306/orbit_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       ORBIT_DB_USERNAME: root
       ORBIT_DB_PASSWORD: ${ORBIT_DB_PASSWORD:-root}
+      ORBIT_REDIS_HOST: redis
+      ORBIT_REDIS_PORT: "6379"
+      ORBIT_RATE_LIMIT_ENABLED: "true"
+      ORBIT_RATE_LIMIT_CAPACITY: "10"
+      ORBIT_RATE_LIMIT_REFILL_RATE: "2.0"
       ORBIT_SWEEPER_ENABLED: "true"
 
 volumes:
