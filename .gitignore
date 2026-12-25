@@ -21,3 +21,5 @@ venv/
 # Env / Logs
 .env
 *.log
+
+gc.log*
